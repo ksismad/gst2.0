@@ -100,6 +100,19 @@ export async function syncReturns(input) {
     throw new GstApiError('the active session belongs to a different GSTIN', { code: 'GSP_SESSION_GSTIN' });
   }
 
+  // A provider can invalidate a session before its local expiry (restart,
+  // revocation, restart of the mock). Re-open once and retry the call.
+  const withSession = async (fn) => {
+    try {
+      return await fn();
+    } catch (error) {
+      if (error?.code !== 'GSP_SESSION_REQUIRED' && error?.code !== 'AUTHENTICATION_ERROR') throw error;
+      if (client.connected) await client.closeSession();
+      await client.createSession(gstin);
+      return fn();
+    }
+  };
+
   const items = [];
   let sessionLost = false;
 
@@ -107,7 +120,7 @@ export async function syncReturns(input) {
     for (const period of periods) {
       const item = { returnType, period, status: 'PENDING' };
       try {
-        const result = await client.download({ returnType, period });
+        const result = await withSession(() => client.download({ returnType, period }));
         item.hadDocument = Boolean(result?.document);
         item.status = item.hadDocument ? 'DOWNLOADED' : 'EMPTY';
         item.providerStatus = result?.status ?? null;
@@ -119,10 +132,10 @@ export async function syncReturns(input) {
 
         const draft = draftFor(drafts, returnType, period);
         if (draft) {
-          const receipt = await client.upload({ returnType, period, document: draft.document });
+          const receipt = await withSession(() => client.upload({ returnType, period, document: draft.document }));
           item.upload = { status: receipt?.status ?? 'RECEIVED', ackNo: receipt?.ackNo ?? null, ackDate: receipt?.ackDate ?? null };
           if (verifyUploads) {
-            const confirmed = await client.download({ returnType, period });
+            const confirmed = await withSession(() => client.download({ returnType, period }));
             item.verified = Boolean(confirmed?.document);
             item.status = item.verified ? 'UPLOADED' : 'UPLOAD_UNVERIFIED';
             if (confirmed?.document && input.archive) {

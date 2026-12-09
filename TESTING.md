@@ -10,7 +10,7 @@ cd /workspaces/gst-forge
 npm test
 ```
 
-Expected: `83` tests pass, `0` fail, under about 3 seconds.
+Expected: `85` tests pass, `0` fail, under about 3 seconds.
 
 | File | Proves |
 | --- | --- |
@@ -154,7 +154,7 @@ GST_IRP_USERNAME=test \
 GST_IRP_PASSWORD=test \
 GST_IRP_APP_KEY=0123456789abcdef0123456789abcdef \
 GST_IRP_ENCRYPTION=1 \
-node src/server.js
+node src/cli.js serve
 ```
 
 Terminal 3:
@@ -189,7 +189,7 @@ GST_EWB_BASE_URL=http://127.0.0.1:4100 \
 GST_EWB_USERNAME=test \
 GST_EWB_PASSWORD=test \
 GST_EWB_APP_KEY=0123456789abcdef0123456789abcdef \
-node src/server.js
+node src/cli.js serve
 ```
 
 ```bash
@@ -214,7 +214,7 @@ PORT=8789 \
 GST_GSP_BASE_URL=http://127.0.0.1:4100 \
 GST_GSP_CLIENT_ID=test \
 GST_GSP_CLIENT_SECRET=test \
-node src/server.js
+node src/cli.js serve
 ```
 
 ```bash

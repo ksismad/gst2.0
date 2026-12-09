@@ -87,6 +87,51 @@ test('syncReturns uploads a prepared draft and verifies it', async (t) => {
   assert.ok(item.upload.ackNo);
 });
 
+test('sync re-opens a stale provider session once and retries', async () => {
+  let downloads = 0;
+  let sessions = 0;
+  const client = {
+    connected: true,
+    session: { gstin: GSTIN },
+    async createSession(gstin) {
+      sessions += 1;
+      this.session = { gstin };
+      this.connected = true;
+      return { gstin };
+    },
+    async closeSession() {
+      this.connected = false;
+      return { closed: true };
+    },
+    async download() {
+      downloads += 1;
+      if (downloads === 1) {
+        const error = new Error('provider forgot the session');
+        error.code = 'GSP_SESSION_REQUIRED';
+        throw error;
+      }
+      return { status: 'OK', document: { fp: '072026' } };
+    },
+    async upload() {
+      throw new Error('not used');
+    },
+  };
+
+  const result = await syncReturns({
+    client,
+    gstin: GSTIN,
+    returnTypes: ['GSTR1'],
+    from: '072026',
+    to: '072026',
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.sessionLost, false);
+  assert.equal(result.summary.downloaded, 1);
+  assert.equal(downloads, 2);
+  assert.equal(sessions, 1);
+});
+
 test('syncReturns refuses a GSTIN that does not match the open session', async (t) => {
   const client = await withMock(t);
   await client.createSession(GSTIN);

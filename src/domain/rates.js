@@ -8,7 +8,8 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { sourceRoot } from '../paths.js';
 
 /** Active GST rate slabs, in percent. */
 export const RATE_SLABS = Object.freeze([0, 0.1, 0.25, 1.5, 3, 5, 12, 18, 28]);
@@ -16,7 +17,7 @@ export const RATE_SLABS = Object.freeze([0, 0.1, 0.25, 1.5, 3, 5, 12, 18, 28]);
 export const SAMPLE_DATA_NOTICE =
   'Bundled HSN data is a sample for development. Import current CBIC rates before filing.';
 
-const SAMPLE_PATH = fileURLToPath(new URL('../data/hsn-sample.json', import.meta.url));
+const SAMPLE_PATH = join(sourceRoot(), 'data', 'hsn-sample.json');
 
 function normalizeCode(code) {
   const digits = String(code ?? '').replace(/\D/g, '');

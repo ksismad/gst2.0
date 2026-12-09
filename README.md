@@ -380,6 +380,12 @@ Two serverless facts matter:
    documents inline and skips the disk archive. For a durable archive, mount a
    writable volume or write to object storage from `src/storage/archive.js`.
 
+The function entry is side-effect free: `src/server.js` exports `dispatch` and
+`startServer`, while `src/cli.js serve` starts the long-running server. Bundled
+files resolve from `src/` relative to the module in normal ESM, and from
+`process.cwd()` in the serverless bundle; set `GST_ROOT` if you start the server
+from a different directory.
+
 Git integration is the "realtime update" path: push to `main`, Vercel builds and
 deploys, and `npm test` runs as the `vercel-build` script so a failing push does
 not go live. To add GitHub Actions as a second check, grant the pushing account

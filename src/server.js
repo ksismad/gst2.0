@@ -8,7 +8,7 @@
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 import { validateGstin, generateGstin } from './domain/gstin.js';
 import { STATES } from './domain/states.js';
 import { defaultHsnIndex, SAMPLE_DATA_NOTICE } from './domain/rates.js';
@@ -26,10 +26,11 @@ import { IrpClient } from './providers/irp.js';
 import { EwbClient } from './providers/ewb.js';
 import { GstnClient } from './providers/gstn.js';
 import { GstApiError } from './providers/http.js';
+import { sourceRoot } from './paths.js';
 
 const MAX_BODY = 8 * 1024 * 1024;
 
-const PUBLIC_DIR = new URL('./public/', import.meta.url);
+const PUBLIC_DIR = join(sourceRoot(), 'public');
 const ASSETS = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/ui', ['index.html', 'text/html; charset=utf-8']],
@@ -42,7 +43,7 @@ const ASSETS = new Map([
 async function serveAsset(response, name, type) {
   let body;
   try {
-    body = await readFile(fileURLToPath(new URL(name, PUBLIC_DIR)));
+    body = await readFile(join(PUBLIC_DIR, name));
   } catch {
     return fail(response, 404, 'ASSET_NOT_FOUND', `no bundled asset named ${name}`);
   }
@@ -465,14 +466,26 @@ async function handle(request, response) {
         if (client.connected) await client.closeSession();
         await client.createSession(check.gstin);
       };
+      const callWithSession = async (fn) => {
+        try {
+          return await fn();
+        } catch (error) {
+          if (error?.code !== 'GSP_SESSION_REQUIRED' && error?.code !== 'AUTHENTICATION_ERROR') throw error;
+          const gstin = client.session?.gstin;
+          if (!gstin) throw error;
+          if (client.connected) await client.closeSession();
+          await client.createSession(gstin);
+          return fn();
+        }
+      };
       if (method === 'GET') {
         await ensureSession(url.searchParams.get('gstin'));
-        return send(response, 200, await client.download({ returnType, period }));
+        return send(response, 200, await callWithSession(() => client.download({ returnType, period })));
       }
       if (method === 'POST') {
         const body = await readBody(request);
         await ensureSession(body.gstin);
-        return send(response, 200, await client.upload({ returnType, period, document: body.document ?? body }));
+        return send(response, 200, await callWithSession(() => client.upload({ returnType, period, document: body.document ?? body })));
       }
     }
   }
@@ -612,11 +625,4 @@ export async function startServer(options = {}) {
     url: `http://${host}:${actualPort}`,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
-}
-
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
-if (isMain) {
-  const app = await startServer();
-  console.log(`gst-forge API listening on ${app.url}`);
-  console.log('Local only. Returns computed documents; file them on gst.gov.in.');
 }
