@@ -316,7 +316,8 @@ async function handle(request, response) {
     }
     if (method === 'POST' && path === '/api/v1/gstn/session') {
       const body = await readBody(request);
-      return send(response, 200, await client.createSession(body.gstin));
+      const session = await client.createSession(body.gstin);
+      return send(response, 200, { ...session, expiresAt: new Date(session.expiresAt).toISOString() });
     }
     if (method === 'DELETE' && path === '/api/v1/gstn/session') {
       return send(response, 200, await client.closeSession());

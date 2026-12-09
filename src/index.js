@@ -30,6 +30,7 @@ export {
 export { HsnIndex, defaultHsnIndex, loadHsnFile, isStandardRate, RATE_SLABS, SAMPLE_DATA_NOTICE } from './domain/rates.js';
 export { determinePlaceOfSupply, classifySupply, splitFor } from './domain/place-of-supply.js';
 export { computeLine, computeInvoice, summariseByRate, GstValidationError } from './domain/tax-engine.js';
+export { buildParty, partiesFromRows } from './domain/party.js';
 
 export {
   GST_SCHEMA_VERSION,
@@ -47,9 +48,12 @@ export {
 } from './documents/common.js';
 export { buildGstr1, validateGstr1, B2CL_THRESHOLD_PAISE } from './documents/gstr1.js';
 export { buildGstr3b, computeLiability } from './documents/gstr3b.js';
+export { parseCsv, parseInvoiceCsv, invoicesToCsv } from './documents/csv.js';
+export { salesReport } from './documents/reports.js';
 
 export { IrpClient, buildEInvoicePayload, validateEInvoicePayload, EINVOICE_VERSION } from './providers/irp.js';
 export { EwbClient, buildEwbPayload, validateEwbPayload } from './providers/ewb.js';
+export { GstnClient, GSP_RETURN_TYPES } from './providers/gstn.js';
 export { GstApiError, requestJson } from './providers/http.js';
 export { encryptPayload, decryptPayload, generateAppKey, signJwtHs256, ENVELOPE } from './providers/crypto.js';
 export { startServer } from './server.js';

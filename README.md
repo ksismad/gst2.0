@@ -3,8 +3,13 @@
 A free, local GST toolkit for India. Zero dependencies, Node 20+, MIT licensed.
 
 It computes GST exactly, validates GSTINs, builds GSTR-1 and GSTR-3B JSON,
-calculates the GSTR-3B ITC set-off, and talks to the NIC e-invoice and e-way
-bill APIs using **your own** credentials.
+calculates the GSTR-3B ITC set-off, keeps a client master, imports sales
+registers and produces reports, and talks to the NIC e-invoice and e-way bill
+APIs using **your own** credentials.
+
+It also ships a browser workbench at `/` with invoice entry, client master,
+reports and import/export. A licensed GSP/ASP API can sync returns through a
+token session; there is no portal-password or CAPTCHA automation.
 
 It does not file returns. You generate the JSON and upload it on
 [gst.gov.in](https://www.gst.gov.in), which is free for every taxpayer.
@@ -47,12 +52,16 @@ Mapped against the feature list on ClearTax's public GST product page.
 | E-way bill | ✅ | road payload builder + EWB client |
 | Reverse charge | ✅ | invoice flag, 3.1(a)/3.1(d) handling |
 | Multi-GSTIN operation | ✅ | stateless library; one call per GSTIN |
+| Client / party master | ✅ | GSTIN-validated clients, CSV import/export, browser storage |
+| Sales register CSV import | ✅ | one row per line; rows grouped by invoice number |
+| Reports | ✅ | sales, rate-wise, HSN, party, type and month summaries |
+| Workbench / dashboard | ✅ | `/` serves the browser UI and workspace totals |
+| Portal session / return sync | ⚠️ | licensed GSP token API; no password or CAPTCHA automation |
+| Uploading / filing | ⚠️ | GSP draft upload adapter; final filing stays with the portal/provider |
 | GSTR-2A/2B reconciliation | ❌ | not built |
 | IMS actions | ❌ | not built |
 | GSTR-9 / 9C | ❌ | not built |
 | GSTR-4 / 6 / 7 / 8 | ❌ | not built |
-| Reports and dashboards | ❌ | JSON in, JSON out |
-| Uploading / filing | ❌ | upload on the portal |
 | GL/ERP streaming | ❌ | not built |
 
 Everything listed as ✅ is covered by the test suite.
@@ -78,9 +87,14 @@ node src/cli.js gstr1 examples/gstr1-input.json --raw > /tmp/gstr1.json
 # Build GSTR-3B JSON plus the ITC set-off
 node src/cli.js gstr3b examples/gstr3b-input.json
 
-# Start the local HTTP API
+# Start the local HTTP API and workbench
 node src/cli.js serve
+# open http://127.0.0.1:8787/
 ```
+
+The workbench has tabs for invoices, GSTR-1, GSTR-3B, ITC set-off, clients,
+reports, import/export, GSTIN, HSN and the GSP portal session. Saved invoices
+and clients stay in this browser's localStorage; nothing is uploaded.
 
 Run the tests:
 
@@ -160,6 +174,15 @@ Credit notes use the same shape plus `noteNumber`, `noteDate` and
 | POST | `/api/v1/gstr1/validate` | `{ "document": { ... } }` |
 | POST | `/api/v1/gstr3b/build` | invoices, ITC, inward RCM |
 | POST | `/api/v1/itc/setoff` | liability and credit heads |
+| POST | `/api/v1/parties/validate` | `{ "gstin": "...", "legalName": "..." }` |
+| POST | `/api/v1/parties/import` | `{ "csv": "gstin,legalName,..." }` |
+| POST | `/api/v1/import/invoices/csv` | `{ "csv": "invoiceNumber,..." }` |
+| POST | `/api/v1/reports/sales` | `{ "invoices": [...] }` |
+| GET | `/api/v1/gstn/session` | current GSP session |
+| POST | `/api/v1/gstn/session` | `{ "gstin": "..." }` through a licensed GSP |
+| DELETE | `/api/v1/gstn/session` | close the GSP session |
+| GET | `/api/v1/gstn/returns/:type/:period` | download a return through the GSP |
+| POST | `/api/v1/gstn/returns/:type/:period` | upload a prepared document |
 | POST | `/api/v1/einvoice/irn` | generate IRN through configured IRP |
 | POST | `/api/v1/einvoice/cancel` | cancel an IRN |
 | GET | `/api/v1/einvoice/:irn` | fetch IRN details |
@@ -220,6 +243,63 @@ payloads so the adapters can be exercised end to end, including encryption.
 
 ---
 
+## Clients, registers and reports
+
+The client master is a local record, not a portal scrape. `buildParty()` checks
+the GSTIN, derives state and PAN, and keeps missing legal names explicit. Store
+clients in the browser workbench or import a CSV:
+
+```csv
+gstin,legalName,tradeName,address1,location,pincode,email,phone
+29AAACR5055K1Z3,Example Buyer Trading Pvt Ltd,Example Buyer,5 Industrial Layout,Bengaluru,560001,buyer@example.test,+91 80 1234 5678
+```
+
+A sales register is one row per invoice line. Rows sharing an invoice number are
+grouped into one invoice:
+
+```csv
+invoiceNumber,invoiceDate,invoiceType,supplierGstin,recipientGstin,placeOfSupply,description,hsn,uqc,quantity,unitPrice,rate
+INV/2026-27/0100,2026-07-10,B2B,27AAGCB7383J1Z8,29AAACR5055K1Z3,29,Industrial widget,8471,NOS,2,500.00,18
+```
+
+`POST /api/v1/import/invoices/csv` returns the raw invoices plus their computed
+form. `POST /api/v1/reports/sales` returns totals, rate-wise, HSN-wise,
+party-wise, type-wise and month-wise rows. The workbench can export any report
+or the whole workspace as CSV/JSON.
+
+## Portal sessions (GSP)
+
+Automating a portal login with a taxpayer password and a CAPTCHA is not built:
+that bypasses gst.gov.in's access control and would mean handling taxpayer
+secrets. ClearTax can offer it because it is a licensed GSP/ASP with an
+official GSTN API contract.
+
+The lawful equivalent is implemented in `src/providers/gstn.js`: a token
+session against a licensed provider. The taxpayer authorises the connection at
+the provider; this tool receives a scoped token and never a portal password.
+
+```bash
+export GST_GSP_BASE_URL=https://your-gsp.example/api
+export GST_GSP_CLIENT_ID=...
+export GST_GSP_CLIENT_SECRET=...
+```
+
+```bash
+curl -s -X POST localhost:8787/api/v1/gstn/session \
+  -H 'content-type: application/json' -d '{"gstin":"27AAGCB7383J1Z8"}'
+
+curl -s localhost:8787/api/v1/gstn/returns/GSTR1/072026
+
+curl -s -X POST localhost:8787/api/v1/gstn/returns/GSTR1/072026 \
+  -H 'content-type: application/json' \
+  -d '{"document":{"gstin":"27AAGCB7383J1Z8","fp":"072026"}}'
+```
+
+The bundled mock exposes `/gsp/v1/token`, `/gsp/v1/sessions` and
+`/gsp/v1/returns/...` so the flow can be exercised offline. It is a test double,
+not a GSP or GSTN. Without a provider, the routes return `501` and the workbench
+tells you to import portal downloads manually.
+
 ## HSN / rate data
 
 `src/data/hsn-sample.json` is a **small sample** so the tool runs offline. It
@@ -251,7 +331,9 @@ containing commas. Lookup matches the longest code prefix (2/4/6/8 digits).
 ## Known limits
 
 - GSTR-1 does not emit `at`, `txp`, `ecom` or `imp` sections yet.
-- GSTR-9, 9C, 2A/2B reconciliation, IMS, ISD and dashboards are not built.
+- GSTR-9, 9C, 2A/2B reconciliation, IMS and ISD are not built.
+- Portal sync needs a licensed GSP/ASP. There is no password or CAPTCHA
+  automation, no credential store and no screen scraping.
 - Place of supply covers the common rules, not every special notification;
   the returned `basis` tells you which rule fired and `confident: false` means
   facts were missing.
@@ -264,9 +346,10 @@ containing commas. Lookup matches the longest code prefix (2/4/6/8 digits).
 
 ## Design notes
 
-- `src/domain/` owns tax facts: money, GSTIN, rates, place of supply, engine.
-- `src/documents/` owns return shapes and validation.
-- `src/providers/` owns NIC transport, crypto and the mock.
+- `src/domain/` owns tax facts: money, GSTIN, parties, rates, place of supply, engine.
+- `src/documents/` owns return shapes, CSV registers, validation and reports.
+- `src/providers/` owns NIC/GSP transport, crypto and the mock.
+- `src/public/` is the browser workbench; it stores invoices and clients locally.
 - `src/server.js` and `src/cli.js` are thin adapters over the same functions.
 
 Parse boundary facts once, keep identity separate from display, and fail with a

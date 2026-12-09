@@ -10,7 +10,7 @@ cd /workspaces/gst-forge
 npm test
 ```
 
-Expected: `55` tests pass, `0` fail, under about 2 seconds.
+Expected: `71` tests pass, `0` fail, under about 2 seconds.
 
 | File | Proves |
 | --- | --- |
@@ -19,7 +19,11 @@ Expected: `55` tests pass, `0` fail, under about 2 seconds.
 | `test/gstr1.test.js` | b2b/b2cl/b2cs/exp/nil/cdnr/hsn, duplicate detection, tax-split validation, HSN requirement |
 | `test/gstr3b.test.js` | 3.1 derivation, RCM, ITC reversal limits, s.49 set-off ordering |
 | `test/providers.test.js` | e-invoice/EWB payloads, IRP generate/get/cancel, encrypted transport, EWB client |
-| `test/api.test.js` | HTTP routes, 422/501/404 behaviour, due dates, round trips |
+| `test/gstn.test.js` | GSP token session, return download/upload, close, invalid GSTIN |
+| `test/party.test.js` | GSTIN-derived party facts, contact validation, client CSV import |
+| `test/csv.test.js` | quoted CSV, register grouping, missing headers/rates, round trip |
+| `test/reports.test.js` | totals, rate/HSN/party/type/month summaries, invalid input |
+| `test/api.test.js` | HTTP routes, UI assets, 422/501/404 behaviour, due dates, round trips |
 
 Run one file:
 
@@ -98,6 +102,19 @@ curl -s localhost:8787/api/v1/gstin/validate \
 curl -s localhost:8787/api/v1/gstr1/build \
   -H 'content-type: application/json' \
   --data @examples/gstr1-input.json
+
+# Browser workbench and assets
+curl -s -o /dev/null -w '%{http_code} %{content_type}\n' localhost:8787/
+curl -s -o /dev/null -w '%{http_code} %{content_type}\n' localhost:8787/ui/app.js
+
+# Client master -> CSV register -> report
+curl -s localhost:8787/api/v1/parties/validate \
+  -H 'content-type: application/json' \
+  -d '{"gstin":"29AAACR5055K1Z3","legalName":"Example Buyer","pincode":"560001"}'
+
+curl -s localhost:8787/api/v1/import/invoices/csv \
+  -H 'content-type: application/json' \
+  -d '{"csv":"invoiceNumber,invoiceDate,invoiceType,supplierGstin,recipientGstin,placeOfSupply,description,hsn,uqc,quantity,unitPrice,rate\nINV-CSV-1,2026-07-10,B2B,27AAGCB7383J1Z8,29AAACR5055K1Z3,29,Widget,8471,NOS,2,500.00,18\n"}'
 ```
 
 Negative cases:
@@ -181,15 +198,50 @@ curl -s localhost:8788/api/v1/ewaybill \
 
 Expect a 12-digit `ewbNo` and a `validUpto` timestamp.
 
-## 6. What this does not prove
+## 6. GSP session against the mock
+
+The mock exposes a licensed-provider shape: token, session, return download and
+return upload. It is not GSTN and it does not accept a portal password.
+
+```bash
+# terminal 1
+node src/cli.js mock-nic --port 4100
+
+# terminal 2
+PORT=8789 \
+GST_GSP_BASE_URL=http://127.0.0.1:4100 \
+GST_GSP_CLIENT_ID=test \
+GST_GSP_CLIENT_SECRET=test \
+node src/server.js
+```
+
+```bash
+curl -s localhost:8789/healthz
+curl -s -X POST localhost:8789/api/v1/gstn/session \
+  -H 'content-type: application/json' -d '{"gstin":"27AAGCB7383J1Z8"}'
+curl -s localhost:8789/api/v1/gstn/returns/GSTR1/072026
+curl -s -X POST localhost:8789/api/v1/gstn/returns/GSTR1/072026 \
+  -H 'content-type: application/json' \
+  -d '{"document":{"gstin":"27AAGCB7383J1Z8","fp":"072026"}}'
+curl -s -X DELETE localhost:8789/api/v1/gstn/session
+```
+
+Expected: session has a `sessionId`; download starts `NOT_DOWNLOADED`; upload
+returns `RECEIVED` with an `ackNo`; the next download shows `FILED_DRAFT`;
+close returns `closed: true`. Without the `GST_GSP_*` variables every route
+returns `501 GSP_NOT_CONFIGURED`.
+
+## 7. What this does not prove
 
 - Passing tests do not prove GSTN will accept a document on upload. The portal
   applies rules that are not published as a schema.
-- The mock is not NIC. It proves the adapter's shape and local validation, not
-  production handshake, cipher or path behaviour.
+- The mock is not NIC or a GSP. It proves the adapters' shape and local
+  validation, not production handshake, cipher, path or authorisation behaviour.
 - HSN rates are a sample. Import current CBIC data before relying on them.
 - Nothing here tests filing, GSTR-9/9C, 2A/2B reconciliation, IMS or ISD,
   because those are not implemented.
+- No test proves portal login by password or CAPTCHA, because that is not built.
+  Real sync needs a licensed GSP/ASP contract.
 
 For real sandbox verification, register with the NIC IRP/EWB sandbox, set the
 environment variables, and start with payload validation

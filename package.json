@@ -1,7 +1,7 @@
 {
   "name": "gst-forge",
   "version": "0.1.0",
-  "description": "Free, open GST toolkit for India: tax engine, GSTIN validation, GSTR-1/GSTR-3B generation, and NIC e-invoice / e-way bill adapters.",
+  "description": "Free, open GST toolkit for India: tax engine, GSTIN and client master, GSTR-1/GSTR-3B, CSV registers, reports, and NIC/GSP adapters.",
   "type": "module",
   "main": "./src/index.js",
   "license": "MIT",
@@ -34,6 +34,10 @@
     "e-invoice",
     "irn",
     "eway-bill",
-    "gstin"
+    "gstin",
+    "gsp",
+    "gstr2b",
+    "reports",
+    "client-master"
   ]
 }
