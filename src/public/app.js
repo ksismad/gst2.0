@@ -92,7 +92,12 @@
 
   function errorBanner(data) {
     const error = data?.error ?? {};
-    return `<span class="bad">${esc(error.code ?? 'ERROR')}</span> · ${esc(error.message ?? 'request failed')}${issues(error.details, 6)}`;
+    const detail = error.details;
+    const detailHtml =
+      typeof detail === 'string'
+        ? `<p class="error-detail">${esc(detail)}</p>`
+        : issues(detail, 6);
+    return `<span class="bad">${esc(error.code ?? 'ERROR')}</span> · ${esc(error.message ?? 'request failed')}${detailHtml}`;
   }
 
   // ---------------------------------------------------------------- workspace

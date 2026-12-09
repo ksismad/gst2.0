@@ -542,6 +542,41 @@ INV/2026-27/0100,2026-07-10,B2B,27AAGCB7383J1Z8,29AAACR5055K1Z3,Example Buyer Tr
         <strong>Provider configuration:</strong> set GST_GSP_BASE_URL, GST_GSP_CLIENT_ID and GST_GSP_CLIENT_SECRET.
         The taxpayer authorises the connection at the provider, which returns a scoped token. Without a provider the buttons return 501.
       </div>
+
+      <div class="card">
+        <div class="card-head"><h2>How to get return data</h2></div>
+        <div class="cm-grid">
+          <div class="cm-field">
+            <div class="cm-field-label">Option 1 · licensed GSP</div>
+            <div class="cm-field-value">
+              Ask a GST Suvidha Provider for API credentials and a sandbox app. Set
+              <code>GST_GSP_BASE_URL</code>, <code>GST_GSP_CLIENT_ID</code>,
+              <code>GST_GSP_CLIENT_SECRET</code>, optionally <code>GST_GSP_PATHS</code> and
+              <code>GST_GSP_APP_KEY</code>, then restart the server. The taxpayer authorises the
+              connection on the provider's screen; no gst.gov.in password is stored here.
+            </div>
+          </div>
+          <div class="cm-field">
+            <div class="cm-field-label">Option 2 · download and import</div>
+            <div class="cm-field-value">
+              Works with no credentials. Download the return JSON from the portal, then open
+              <strong>Import / export</strong> and load it into the workspace.
+            </div>
+          </div>
+          <div class="cm-field">
+            <div class="cm-field-label">Option 3 · local sandbox</div>
+            <div class="cm-field-value">
+              Exercises the same session, sync, upload and archive flow against the bundled mock:
+              <code>npm run mock:nic</code>, then set
+              <code>GST_GSP_BASE_URL=http://127.0.0.1:4100</code>,
+              <code>GST_GSP_CLIENT_ID=demo</code>, <code>GST_GSP_CLIENT_SECRET=demo</code> and
+              <code>GST_GSP_APP_KEY=0123456789abcdef0123456789abcdef</code>. The mock is clearly
+              labelled test data and is not a real portal session. It starts empty: upload a built
+              draft, then download it again to see the round trip.
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 </div>
