@@ -10,22 +10,27 @@ cd /workspaces/gst-forge
 npm test
 ```
 
-Expected: `85` tests pass, `0` fail, under about 3 seconds.
+Expected: `163` tests pass, `0` fail, under about 3 seconds.
 
 | File | Proves |
 | --- | --- |
-| `test/gstin.test.js` | checksum, state/PAN parsing, normalisation, error codes |
+| `test/gstin.test.js` | checksum, state/PAN/TAN parsing, TDS/TCS, UIN and OIDAR layouts, normalisation, error codes |
 | `test/tax-engine.test.js` | intra/inter split, cess, discounts, tax-inclusive, round-off, place of supply, JSON-safe output |
 | `test/gstr1.test.js` | b2b/b2cl/b2cs/exp/nil/cdnr/hsn, duplicate detection, tax-split validation, HSN requirement |
 | `test/gstr3b.test.js` | 3.1 derivation, RCM, ITC reversal limits, s.49 set-off ordering |
-| `test/providers.test.js` | e-invoice/EWB payloads, IRP generate/get/cancel, encrypted transport, EWB client |
+| `test/providers.test.js` | e-invoice/EWB payloads, arithmetic and tax-split checks, IRP generate/get/cancel, encrypted transport, EWB client |
 | `test/gstn.test.js` | GSP token session, return download/upload, close, invalid GSTIN |
 | `test/party.test.js` | GSTIN-derived party facts, contact validation, client CSV import |
+| `test/india.test.js` | PAN entity codes, IFSC shape, HSN/SAC structure |
 | `test/csv.test.js` | quoted CSV, register grouping, missing headers/rates, round trip |
+| `test/purchase-import.test.js` | purchase column aliases, GSTIN/date/amount handling, row bounds and lineage |
+| `test/extract.test.js` | text-only invoice fields, confidence, evidence, explicit missing values |
 | `test/reports.test.js` | totals, rate/HSN/party/type/month summaries, invalid input |
-| `test/recon.test.js` | 2B normalisation, matched/missing/mismatch/duplicate rows, IMS plan |
+| `test/recon.test.js` | 2B normalisation, matched/missing/mismatch/duplicate rows, probable pairs, checks, IMS plan |
+| `test/compliance.test.js` | obligation windows, filings, ledgers, notices, sync freshness, risk scoring |
+| `test/exposure.test.js` | late fee and s.50 interest, caps, nil returns, missing-fact handling, policy overrides |
 | `test/sync.test.js` | period range, bulk download, archive, draft upload + verify, path guards |
-| `test/api.test.js` | HTTP routes, UI assets, provider token gate, 422/501/404, sync, round trips |
+| `test/api.test.js` | HTTP routes, UI assets, provider token gate, 422/501/404, sync, exposure, e-invoice validation, round trips |
 
 Run one file:
 
@@ -254,9 +259,12 @@ value in `x-api-token`; the workbench has a field for it on the Portal tab.
 - The mock is not NIC or a GSP. It proves the adapters' shape and local
   validation, not production handshake, cipher, path or authorisation behaviour.
 - HSN rates are a sample. Import current CBIC data before relying on them.
-- Nothing here tests actual filing, GSTR-9/9C or ISD, because those are not
-  implemented. 2B reconciliation and the IMS action *plan* are tested, but no
-  IMS API action is sent.
+- Nothing here tests actual filing through GSTN. GSTR-9/9C and ISD are prepared
+  as workpapers, not uploaded. 2B reconciliation and the IMS action *plan* are
+  tested, but no IMS API action is sent.
+- Late fee and interest are estimates from the general central figures. No test
+  proves the rate, cap or amnesty that applies to a particular taxpayer or
+  period; the policy is an input and the result names what it assumed.
 - No test proves portal login by password or CAPTCHA, because that is not built.
   Real sync needs a licensed GSP/ASP contract.
 

@@ -13,6 +13,7 @@
 import { validateGstin } from '../domain/gstin.js';
 import { stateCodeOf } from '../domain/states.js';
 import { einvoiceDate } from '../documents/common.js';
+import { checkEInvoiceArithmetic } from '../documents/einvoice-check.js';
 import { GstApiError, requestJson } from './http.js';
 import { encryptPayload } from './crypto.js';
 
@@ -197,26 +198,12 @@ export function validateEInvoicePayload(payload) {
     });
   }
 
-  const values = payload.ValDtls ?? {};
-  const valTotal =
-    Number(values.AssVal ?? 0) +
-    Number(values.CgstVal ?? 0) +
-    Number(values.SgstVal ?? 0) +
-    Number(values.IgstVal ?? 0) +
-    Number(values.CesVal ?? 0) +
-    Number(values.RndOffAmt ?? 0);
-  if (Math.abs(valTotal - Number(values.TotInvVal ?? 0)) > 1) {
-    add('ValDtls.TotInvVal', 'TOTAL', 'invoice total does not equal assessable value plus taxes and round-off');
+  const arithmetic = checkEInvoiceArithmetic(payload);
+  for (const problem of arithmetic.errors) {
+    errors.push({ path: problem.field, code: problem.check === 'tax_split' ? 'TAX_SPLIT' : 'TOTAL', message: problem.message });
   }
-
-  const supplierState = validateGstin(sellerGstin).stateCode;
-  const pos = stateCodeOf(payload.BuyerDtls?.Pos);
-  if (supplierState && pos) {
-    const intra = supplierState === pos;
-    if (intra && Number(values.IgstVal ?? 0) > 0) add('ValDtls.IgstVal', 'TAX_SPLIT', 'intra-state invoice cannot carry IGST');
-    if (!intra && (Number(values.CgstVal ?? 0) > 0 || Number(values.SgstVal ?? 0) > 0)) {
-      add('ValDtls', 'TAX_SPLIT', 'inter-state invoice cannot carry CGST/SGST');
-    }
+  for (const problem of arithmetic.warnings) {
+    warnings.push({ path: problem.field, code: problem.severity === 'warning' ? 'WARNING' : 'INFO', message: problem.message });
   }
 
   return { valid: errors.length === 0, errors, warnings };

@@ -877,6 +877,8 @@
         </table>
       </div>
 
+      <div id="cm-exposure" class="cm-mt"></div>
+
       <h3 class="cm-mt">Add a filing record</h3>
       <div class="form-grid compact-grid">
         <label>Return
@@ -897,6 +899,7 @@
       <div class="row"><button class="primary" id="cf-save">Record filing</button></div>
     `;
 
+    loadClientExposure(client, filings);
     loadDueDates(client).then((dates) => {
       const wrap = $('cm-due-wrap');
       if (!wrap) return;
@@ -924,6 +927,79 @@
         </tbody>
       </table>`;
     });
+  }
+
+  async function loadClientExposure(client, filings) {
+    const wrap = $('cm-exposure');
+    if (!wrap) return;
+    const today = todayIso();
+    const fromDate = new Date(`${today}T00:00:00Z`);
+    fromDate.setUTCFullYear(fromDate.getUTCFullYear() - 1);
+    const party = await post('/api/v1/compliance/party', {
+      client,
+      filings,
+      today,
+      from: fromDate.toISOString().slice(0, 10),
+      to: today,
+    });
+    if (!party.ok) {
+      wrap.innerHTML = `<h2>Estimated exposure</h2><p class="hint">${errorBanner(party.data)}</p>`;
+      return;
+    }
+    const rows = (party.data.obligations ?? []).filter(
+      (row) => row.status === 'overdue' || row.status === 'filed_late',
+    );
+    if (rows.length === 0) {
+      wrap.innerHTML = '<h2>Estimated exposure</h2><p class="empty">No overdue or late return in the last year.</p>';
+      return;
+    }
+    const estimate = await post('/api/v1/compliance/exposure', {
+      asOf: today,
+      returns: rows.map((row) => ({
+        kind: row.kind,
+        period: row.period,
+        dueDate: row.dueDate,
+        filedAt: row.filedAt || undefined,
+        paidAt: row.filedAt || undefined,
+        cashPayable: row.status === 'filed_late' && row.taxPaid !== null ? row.taxPaid : undefined,
+        nilReturn: row.status === 'filed_late' && row.taxPaid === 0,
+      })),
+    });
+    if (!estimate.ok) {
+      wrap.innerHTML = `<h2>Estimated exposure</h2><p class="hint">${errorBanner(estimate.data)}</p>`;
+      return;
+    }
+    const totals = estimate.data.totals ?? {};
+    const shown = estimate.data.rows
+      .map(
+        (row) => `<tr>
+          <td>${esc(row.kind)}</td>
+          <td>${esc(row.period ?? '—')}</td>
+          <td>${esc(row.dueDate)}</td>
+          <td><span class="pill ${row.status === 'overdue' ? 'bad' : 'warn'}">${esc(row.status)}</span></td>
+          <td>${row.lateFee === null ? '<span class="muted">unknown</span>' : `₹${money(row.lateFee)}`}</td>
+          <td>${row.interest === null ? '<span class="muted">unknown</span>' : `₹${money(row.interest)}`}</td>
+          <td>${row.total === null ? '<span class="muted">unknown</span>' : `₹${money(row.total)}`}</td>
+        </tr>`,
+      )
+      .join('');
+    wrap.innerHTML = `
+      <div class="cm-section-head"><h2>Estimated exposure</h2><span class="muted">late fee and interest, not a demand</span></div>
+      <div class="summary">
+        <span class="${totals.incomplete ? 'warn' : 'good'}">₹${money(totals.total)} known components</span>
+        · late fee ₹${money(totals.lateFee)}
+        · interest ₹${money(totals.interest)}
+        ${totals.completeTotal !== totals.total ? `· ₹${money(totals.completeTotal)} across complete rows` : ''}
+        · ${totals.overdue ?? 0} still overdue
+        · ${totals.incomplete ? `${totals.incomplete} row(s) need a missing fact` : 'every row complete'}
+      </div>
+      <div class="table-wrap">
+        <table class="grid-table">
+          <thead><tr><th>Return</th><th>Period</th><th>Due</th><th>State</th><th>Late fee</th><th>Interest</th><th>Total</th></tr></thead>
+          <tbody>${shown}</tbody>
+        </table>
+      </div>
+      <p class="hint">${esc(estimate.data.note ?? '')} Interest uses the recorded tax paid as the cash liability where available; record the net cash figure after set-off for a closer estimate.</p>`;
   }
 
   function renderRecordsTab(client) {
@@ -1837,6 +1913,202 @@
     print('data-out', data);
   }
 
+  async function runReconciliation() {
+    let portal;
+    try {
+      portal = JSON.parse($('recon-2b').value);
+    } catch (error) {
+      setSummary('recon-summary', `<span class="bad">INVALID_JSON</span> · ${esc(error.message)}`, 'bad');
+      return;
+    }
+    const result = await post('/api/v1/recon/2b', {
+      gstr2b: portal,
+      purchaseRegisterCsv: $('recon-purchases').value,
+      tolerance: 1,
+    });
+    if (!result.ok) {
+      setSummary('recon-summary', errorBanner(result.data), 'bad');
+      print('recon-out', result.data);
+      return;
+    }
+    const data = result.data;
+    const summary = data.summary ?? {};
+    const bad = (summary.mismatched ?? 0) + (summary.missingIn2b ?? 0) + (summary.missingInBooks ?? 0);
+    setSummary(
+      'recon-summary',
+      [
+        `<span class="${bad ? 'warn' : 'good'}">${bad ? 'Review needed' : 'Invoices agree'}</span>`,
+        `${summary.matched ?? 0} matched (${summary.matchedNormalized ?? 0} normalised)`,
+        `${summary.mismatched ?? 0} mismatched`,
+        `${summary.missingIn2b ?? 0} missing in 2B`,
+        `${summary.missingInBooks ?? 0} missing in books`,
+        `claimable ₹${money(summary.claimableItc)}`,
+        `blocked ₹${money(summary.blockedItc)}`,
+        `${summary.portalNotes ?? 0} note(s)`,
+        issues([...(data.errors ?? []), ...(data.csvErrors ?? [])], 4),
+      ].join(' · '),
+      bad ? 'bad' : '',
+    );
+    print('recon-out', {
+      summary,
+      rows: data.rows,
+      notes: data.notes,
+      ims: data.ims,
+      errors: [...(data.errors ?? []), ...(data.csvErrors ?? [])],
+    });
+  }
+
+  async function runExtraction() {
+    const result = await post('/api/v1/extract/invoice-text', { text: $('extract-text').value });
+    if (!result.ok) {
+      setSummary('extract-summary', errorBanner(result.data), 'bad');
+      print('extract-out', result.data);
+      return;
+    }
+    const data = result.data;
+    const missing = data.missing?.length ? `missing: ${data.missing.join(', ')}` : 'all key fields found';
+    setSummary(
+      'extract-summary',
+      [
+        `<span class="${data.complete ? 'good' : 'warn'}">${esc(data.confidence ?? 'unknown')} confidence</span>`,
+        missing,
+        data.warnings?.length ? `${data.warnings.length} warning(s)` : 'no warnings',
+        `<span class="hint">${esc(data.note ?? '')}</span>`,
+        issues(data.warnings, 4, 'warn'),
+      ].join(' · '),
+      data.complete ? '' : 'bad',
+    );
+    print('extract-out', { fields: data.fields, gstinCandidates: data.gstinCandidates, missing: data.missing, warnings: data.warnings });
+  }
+
+  async function runExposure() {
+    let returns;
+    try {
+      returns = JSON.parse($('exposure-returns').value);
+    } catch (error) {
+      setSummary('exposure-summary', `<span class="bad">INVALID_JSON</span> · ${esc(error.message)}`, 'bad');
+      return;
+    }
+    if (!Array.isArray(returns)) {
+      setSummary('exposure-summary', '<span class="bad">RETURNS_REQUIRED</span> · the JSON must be an array of return periods', 'bad');
+      return;
+    }
+    const result = await post('/api/v1/compliance/exposure', {
+      asOf: $('exposure-asof').value || todayIso(),
+      returns,
+    });
+    if (!result.ok) {
+      setSummary('exposure-summary', errorBanner(result.data), 'bad');
+      print('exposure-out', result.data);
+      return;
+    }
+    const data = result.data;
+    const totals = data.totals ?? {};
+    setSummary(
+      'exposure-summary',
+      [
+        `<span class="${totals.incomplete ? 'warn' : 'good'}">₹${money(totals.total)} known components</span>`,
+        `late fee ₹${money(totals.lateFee)}`,
+        `interest ₹${money(totals.interest)}`,
+        totals.completeTotal !== totals.total ? `₹${money(totals.completeTotal)} across complete rows` : null,
+        `${totals.overdue ?? 0} still overdue`,
+        totals.incomplete ? `${totals.incomplete} row(s) need a missing fact` : 'every row complete',
+        `<span class="hint">${esc(data.note ?? '')}</span>`,
+      ].filter(Boolean).join(' · '),
+      totals.incomplete ? 'bad' : '',
+    );
+    print('exposure-out', { totals, rows: data.rows, policy: data.policy, sources: data.sources, note: data.note });
+  }
+
+  function fillDataSamples() {
+    const sample2b = {
+      data: {
+        rtnprd: '072026',
+        docdata: {
+          b2b: [
+            {
+              ctin: '27AAGCB7383J1Z8',
+              trdnm: 'Example Supplier Pvt Ltd',
+              supfildt: '10-07-2026',
+              inv: [
+                {
+                  inum: 'INV/2026-27/0001',
+                  invdt: '10-07-2026',
+                  val: 1180,
+                  pos: '29',
+                  rchrg: 'N',
+                  itcavl: 'Y',
+                  itms: [{ itm_det: { txval: 1000, iamt: 180 } }],
+                },
+                {
+                  inum: 'INV/2026-27/0002',
+                  invdt: '12-07-2026',
+                  val: 590,
+                  pos: '29',
+                  rchrg: 'N',
+                  itcavl: 'N',
+                  itcreason: 'POS and supplier state differ from recipient state',
+                  itms: [{ itm_det: { txval: 500, iamt: 90 } }],
+                },
+              ],
+            },
+          ],
+          cdnr: [
+            {
+              ctin: '27AAGCB7383J1Z8',
+              nt: [
+                {
+                  nt_num: 'CN/2026/1',
+                  nt_dt: '15-07-2026',
+                  typ: 'C',
+                  val: 118,
+                  itms: [{ itm_det: { txval: 100, iamt: 18 } }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    const samplePurchases = [
+      'GSTIN of supplier,Supplier Invoice Number,Invoice Date,Taxable Value,Integrated Tax,Invoice Value,ITC Availability',
+      '27AAGCB7383J1Z8,inv-2026-27-1,10-07-2026,1000,180,1180,Yes',
+      '27AAGCB7383J1Z8,INV/2026-27/0003,12-07-2026,500,90,590,Yes',
+    ].join('\n');
+    $('recon-2b').value = JSON.stringify(sample2b, null, 2);
+    $('recon-purchases').value = samplePurchases;
+    $('exposure-asof').value = todayIso();
+    $('exposure-returns').value = JSON.stringify(
+      [
+        {
+          kind: 'GSTR3B',
+          period: '102026',
+          dueDate: '2026-11-20',
+          filedAt: '2026-12-01',
+          paidAt: '2026-12-01',
+          cashPayable: { igst: 0, cgst: 5000, sgst: 5000, cess: 0 },
+        },
+        { kind: 'GSTR1', period: '102026', dueDate: '2026-11-11', filedAt: '2026-11-12', nilReturn: true },
+        { kind: 'GSTR1', period: '112026', dueDate: '2026-12-11' },
+      ],
+      null,
+      2,
+    );
+    $('extract-text').value = [
+      'TAX INVOICE',
+      'M/S Example Supplier Pvt Ltd',
+      'GSTIN: 27AAGCB7383J1Z8',
+      'Invoice No: INV/2026-27/0100',
+      'Invoice Date: 10/07/2026',
+      'Buyer: Example Buyer Trading Pvt Ltd',
+      'GSTIN: 29AAACR5055K1Z3',
+      'Taxable Value 1,000.00',
+      'CGST @ 9% 90.00',
+      'SGST @ 9% 90.00',
+      'Grand Total 1,180.00',
+    ].join('\n');
+  }
+
   function workspaceToCsv() {
     const headers = [
       'invoiceNumber', 'invoiceDate', 'invoiceType', 'supplierGstin', 'recipientGstin',
@@ -2168,6 +2440,9 @@
     });
 
     $('data-import').addEventListener('click', () => { importSalesCsv(); });
+    $('recon-run').addEventListener('click', () => { runReconciliation(); });
+    $('extract-run').addEventListener('click', () => { runExtraction(); });
+    $('exposure-run').addEventListener('click', () => { runExposure(); });
     $('data-export-json').addEventListener('click', () => {
       download('gst-forge-workspace.json', {
         version: 1,
@@ -2237,6 +2512,7 @@
     $('g1-invoices').value = JSON.stringify(exampleInvoices(date), null, 2);
     $('b3-invoices').value = JSON.stringify(exampleInvoices(date), null, 2);
     $('rp-invoices').value = JSON.stringify(exampleInvoices(date), null, 2);
+    fillDataSamples();
 
     renderOverview();
     renderClients();

@@ -40,7 +40,7 @@ Mapped against the feature list on ClearTax's public GST product page.
 
 | Capability | Status here | Notes |
 | --- | --- | --- |
-| GSTIN validation | ✅ | state code, PAN structure, base-36 check digit, structured errors |
+| GSTIN validation | ✅ | state code, PAN/TAN structure, TDS/TCS, UIN and OIDAR layouts, base-36 check digit, structured errors |
 | GSTIN generation | ✅ | checksum-valid values for tests and sandboxes |
 | HSN/SAC + rate lookup | ✅ | longest-prefix lookup; import current CBIC data |
 | Invoice tax computation | ✅ | intra/inter split, cess, discounts, tax-inclusive prices, s.170 round-off |
@@ -48,17 +48,21 @@ Mapped against the feature list on ClearTax's public GST product page.
 | GSTR-1 | ⚠️ | b2b, b2cl, b2cs, exp, cdnr, cdnur, nil, hsn, doc_issue |
 | GSTR-3B | ✅ | 3.1(a)-(e), 4A/4B/4C, 5, plus set-off |
 | ITC set-off (Table 4) | ✅ | s.49 / rule 88A ordering, CGST↔SGST blocked |
-| E-invoice / IRN | ✅ | schema 1.1 payload builder + IRP client; local validation |
+| E-invoice / IRN | ✅ | schema 1.1 payload builder + IRP client; local arithmetic, head-sum and place-of-supply checks |
 | E-way bill | ✅ | road payload builder + EWB client |
 | Reverse charge | ✅ | invoice flag, 3.1(a)/3.1(d) handling |
 | Multi-GSTIN operation | ✅ | stateless library; one call per GSTIN |
 | Client / party master | ✅ | GSTIN-validated clients, profile/compliance fields, dashboard, CSV/JSON import/export, browser storage |
+| PAN / IFSC checks | ✅ | structure and entity code; no Income Tax or RBI registry lookup |
 | Sales register CSV import | ✅ | one row per line; rows grouped by invoice number |
+| Purchase register CSV import | ✅ | accounting/portal column aliases, bounded rows, per-row errors and lineage |
+| Invoice text extraction | ✅ | text only, with confidence, evidence lines and explicit missing fields |
 | Reports | ✅ | sales, rate-wise, HSN, party, type and month summaries |
 | Workbench / dashboard | ✅ | `/` serves the browser UI and workspace totals |
 | Portal session / return sync | ✅ | licensed GSP token API; bulk period sync and archive |
 | Uploading / filing | ⚠️ | GSP draft upload + verify; final filing stays with the portal/provider |
-| GSTR-2A/2B reconciliation | ✅ | 2B vs books matching, tolerance, duplicates, IMS plan |
+| GSTR-2A/2B reconciliation | ✅ | exact-then-normalised matching, per-field tolerance, duplicates, notes, blocked ITC, probable pairs, checks, IMS plan |
+| Compliance exposure | ✅ | s.47 late fee and s.50 interest estimates with an overridable policy; unknown facts stay unknown |
 | IMS actions | ⚠️ | action plan only; no IMS API calls |
 | GSTR-9 / 9C | ✅ | preparation tables 4–9, 14, 18 and a 9C reconciliation workpaper |
 | GSTR-4 / 6 / 7 / 8 | ✅ | composition, ISD, TDS and TCS preparation builders |
@@ -110,6 +114,28 @@ including negative cases and what the tests do not prove.
 
 All amounts are integer paise internally (`BigInt`), so `19.99 × 18%` never
 drifts. Documents expose rupee numbers with two decimals.
+
+---
+
+## GSTIN layouts
+
+`validateGstin()` reads the layout rather than only testing 15 characters, and
+returns `layout`, `identifierType`, `pan`/`tan`, `registrationType` and
+warnings alongside the verdict:
+
+| Example | Layout | Meaning |
+| --- | --- | --- |
+| `27AAGCB7383J1Z8` | PAN | ordinary regular registration (`Z`) |
+| `27ABCFE1234F1D5` | PAN | TDS deductor (`D`); register suffix `1`, type `D` |
+| `27ABCFE1234F1C7` | PAN | TCS collector (`C`) |
+| `27MUMA12345B1D5` | TAN | deductor registered on a TAN, so no PAN can be read from it |
+| `9917USA29016OS6` | non-resident | OIDAR provider; carries a country and year, not a state |
+| `2317UNO00001UND` | UIN | UN body or mission; no PAN |
+
+State code `28` is retained but flagged as retired after the Telangana split,
+and `99` is accepted as the non-resident marker rather than treated as an
+unknown state. A TAN registration warns that no PAN or PAN entity type is
+available instead of inventing one.
 
 ---
 
@@ -192,12 +218,24 @@ Credit notes use the same shape plus `noteNumber`, `noteDate` and
 | POST | `/api/v1/clients/due-dates` | scheme-aware statutory dates for one client |
 | POST | `/api/v1/clients/completeness` | score one record and list missing fields |
 | POST | `/api/v1/import/invoices/csv` | `{ "csv": "invoiceNumber,..." }` |
+| POST | `/api/v1/import/purchases/csv` | purchase register CSV with accounting/portal headings |
+| POST | `/api/v1/extract/invoice-text` | `{ "text": "..." }`; fields, confidence and evidence |
+| POST | `/api/v1/recon/2b` | `{ "gstr2b": {...}, "purchases": [...] }` or `purchaseRegisterCsv`; returns rows, suggestions and checks |
+| POST | `/api/v1/compliance/exposure` | `{ "asOf": "...", "returns": [...] }`; late fee, interest and policy |
+| GET | `/api/v1/compliance/schema` | filing kinds, statuses, freshness, risk and the default exposure policy |
+| POST | `/api/v1/compliance/party` | one client's obligations, ledgers, notices and risk |
+| POST | `/api/v1/compliance/dashboard` | portfolio compliance view across clients |
+| POST | `/api/v1/compliance/obligations` | derive return obligations for a period window |
+| POST | `/api/v1/compliance/ledger` | validate and summarise a tax or ITC ledger |
+| POST | `/api/v1/compliance/notice` | validate a notice or demand record |
+| POST | `/api/v1/compliance/sync-record` | record portal-sync freshness |
 | POST | `/api/v1/reports/sales` | `{ "invoices": [...] }` |
 | GET | `/api/v1/gstn/session` | current GSP session |
 | POST | `/api/v1/gstn/session` | `{ "gstin": "..." }` through a licensed GSP |
 | DELETE | `/api/v1/gstn/session` | close the GSP session |
 | GET | `/api/v1/gstn/returns/:type/:period` | download a return through the GSP |
 | POST | `/api/v1/gstn/returns/:type/:period` | upload a prepared document |
+| POST | `/api/v1/einvoice/validate` | arithmetic, head sums and place-of-supply tax split with field paths |
 | POST | `/api/v1/einvoice/irn` | generate IRN through configured IRP |
 | POST | `/api/v1/einvoice/cancel` | cancel an IRN |
 | GET | `/api/v1/einvoice/:irn` | fetch IRN details |
@@ -256,6 +294,15 @@ node src/cli.js mock-nic --port 4100
 The mock is a test double, not NIC. It shares field names and validates
 payloads so the adapters can be exercised end to end, including encryption.
 
+`POST /api/v1/einvoice/validate` checks the arithmetic before anything is sent:
+each line's `TotItemVal`, the document total, every document head against the
+sum of the same head across lines, and the tax split against the **place of
+supply**. Each finding names the exact field and the formula. Reverse-charge,
+zero-rated/export and missing-place-of-supply documents skip the split check
+with a note instead of a guess. Cess is a warning because compound and
+state-specific rates exist. Bill-to/ship-to and special service rules are not
+modelled, and the note says so.
+
 ---
 
 ## Clients, registers and reports
@@ -293,6 +340,74 @@ INV/2026-27/0100,2026-07-10,B2B,27AAGCB7383J1Z8,29AAACR5055K1Z3,29,Industrial wi
 form. `POST /api/v1/reports/sales` returns totals, rate-wise, HSN-wise,
 party-wise, type-wise and month-wise rows. The workbench can export any report
 or the whole workspace as CSV/JSON.
+
+### Purchase register and GSTR-2B reconciliation
+
+`POST /api/v1/import/purchases/csv` accepts the headings accounting packages
+and the portal actually export: `GSTIN/UIN`, `GSTIN of supplier`,
+`Voucher Ref. No.`, `Supplier Invoice Number`, `Taxable Value`, `Central Tax(₹)`,
+`INPUT CGST`, `ITC Availability` and similar. Duplicate, unknown and ignored
+columns are reported. Invalid GSTINs, blank invoice numbers and unreadable
+dates come back as per-row errors instead of disappearing.
+
+`POST /api/v1/recon/2b` accepts the downloaded 2B document and either raw
+purchase rows or the same register CSV. Matching is exact first, then
+normalised for case, separators and leading zeros inside each numeric run, so
+`INV/2026/0042`, `inv-2026-42` and `INV 2026 0042` meet without letting two
+genuinely different numbers collide. Every row says which pass found it.
+
+The comparison reports each money field (`taxableValue`, `cgst`, `sgst`,
+`igst`, `cess`, `invoiceValue`) with its delta and tolerance. Credit and debit
+notes are matched separately and never enter the invoice counts. An invoice
+whose 2B entry says `itcavl: N` can be matched but is never claimable; its tax
+is reported as `blockedItc`, and the IMS plan asks for review.
+
+Rows that do not match also produce **probable pairs**: a same-supplier
+candidate with a nearby date and a similar number or amount, scored and
+explained, and offered only when it is the best candidate on both sides. A
+suggestion is never a match and never changes the counts or ITC; the reviewer
+decides. The same pass returns auditable `checks` — supplier GSTIN validity,
+invoice-number shape, matched rows whose total tax agrees but whose tax heads
+differ, blocked ITC, and each side's missing rows — with the count affected and
+the tax exposure.
+
+### Invoice text extraction
+
+`POST /api/v1/extract/invoice-text` takes plain text copied from a PDF, email
+or OCR result. It returns each field with a confidence and the source line, and
+returns `null` for anything it cannot read. It does not parse PDFs or images,
+does not OCR, and does not guess a missing GSTIN, date or amount.
+
+## Late fee and interest exposure
+
+`POST /api/v1/compliance/exposure` estimates what a late or unfiled return has
+cost so far. For each return it needs the kind, the due date, and either the
+filing and payment date or today. It applies the general central-GST figures:
+late fee under s.47 at ₹50/day (₹20/day for a nil return), capped at ₹5,000
+(₹2,000 nil), with the annual return at ₹200/day capped at 0.5% of turnover;
+and interest under s.50 at 18% p.a. on the net cash liability after set-off.
+
+```json
+{
+  "asOf": "2026-12-09",
+  "returns": [
+    {
+      "kind": "GSTR3B",
+      "dueDate": "2026-11-20",
+      "filedAt": "2026-12-01",
+      "paidAt": "2026-12-01",
+      "cashPayable": { "igst": 0, "cgst": 5000, "sgst": 5000, "cess": 0 }
+    }
+  ]
+}
+```
+
+Every rate, cap and the day count is an overridable policy under `policy`.
+`totals.total` sums the components that are known; `totals.completeTotal` sums
+only rows where both are known. A missing cash liability, turnover or policy
+leaves that figure `null` with a note, never zero. This is an estimate, so
+confirm the notification for the period, the state and any amnesty before
+paying.
 
 ## Annual and special returns
 
@@ -464,21 +579,27 @@ containing commas. Lookup matches the longest code prefix (2/4/6/8 digits).
 
 ## What is enforced
 
-- GSTIN structure, state code and check digit.
+- GSTIN structure, state code and check digit, including TDS/TCS, TAN, UIN and
+  OIDAR layouts; retired code 28 is flagged, never silently rewritten.
 - Place-of-supply consistency: intra-state cannot carry IGST; inter-state
   cannot carry CGST/SGST.
 - B2CL threshold of ₹2,50,000 for inter-state B2C.
 - Tax arithmetic within ₹1 per item, and invoice totals including round-off.
 - Duplicate invoice numbers, missing HSN above ₹5 crore turnover, dates outside
   the return period.
-- E-invoice: seller/buyer GSTINs, 4/6/8-digit HSN, 1,000-item limit, PoS, totals.
+- E-invoice: seller/buyer GSTINs, 4/6/8-digit HSN, 1,000-item limit, PoS, line
+  totals, head sums and place-of-supply tax split.
 - E-way bill: vehicle and distance for road, PIN codes, transporter GSTIN, HSN.
 - ITC: reversal cannot exceed available credit; CGST credit never offsets SGST.
+- Reconciliation suggestions never become matches, and checks never change a
+  row's status.
 
 ## Known limits
 
 - GSTR-1 does not emit `at`, `txp`, `ecom` or `imp` sections yet.
-- GSTR-9, 9C, 2A/2B reconciliation, IMS and ISD are not built.
+- GSTR-2A is provider-side and read-only. IMS is an action plan, not an API
+  caller. Invoice text extraction is text-only; there is no PDF, image or OCR
+  reader, and purchase import reads CSV rather than `.xlsx`.
 - Portal sync needs a licensed GSP/ASP. There is no password or CAPTCHA
   automation, no credential store and no screen scraping.
 - Place of supply covers the common rules, not every special notification;

@@ -222,6 +222,71 @@ test('API exposes client master, register import and sales reports', async (t) =
   }).then((response) => response.json());
   assert.equal(completeness.score, 100);
 
+  const complianceSchema = await fetch(`${app.url}/api/v1/compliance/schema`).then((response) => response.json());
+  assert.ok(complianceSchema.ledgerKinds.includes('credit'));
+  assert.ok(complianceSchema.freshness.includes('never'));
+
+  const partyComplianceResult = await fetch(`${app.url}/api/v1/compliance/party`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      client: client.client,
+      today: '2026-12-09',
+      from: '2026-10-01',
+      to: '2026-12-31',
+      filings: [{ gstin: BUYER, returnType: 'GSTR-1', period: '102026', status: 'filed', filedAt: '2026-11-11' }],
+      ledgers: [{ gstin: BUYER, kind: 'cash', asOf: '2026-12-01', cgst: 500 }],
+      syncs: [{ gstin: BUYER, at: '2026-12-09T02:00:00Z', scope: 'returns' }],
+    }),
+  }).then((response) => response.json());
+  assert.equal(partyComplianceResult.gstin, BUYER);
+  assert.equal(partyComplianceResult.counts.filed, 1);
+  assert.equal(partyComplianceResult.ledger.cash.total, 500);
+  assert.equal(partyComplianceResult.sync.freshness, 'fresh');
+
+  const missingClient = await fetch(`${app.url}/api/v1/compliance/party`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(missingClient.status, 400);
+
+  const partyDashboard = await fetch(`${app.url}/api/v1/compliance/dashboard`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ clients: [client.client], today: '2026-12-09' }),
+  }).then((response) => response.json());
+  assert.equal(partyDashboard.totals.clients, 1);
+  assert.equal(partyDashboard.parties[0].gstin, BUYER);
+
+  const ledger = await fetch(`${app.url}/api/v1/compliance/ledger`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ gstin: BUYER, kind: 'credit', asOf: '2026-12-05', igst: '1200.50' }),
+  }).then((response) => response.json());
+  assert.equal(ledger.snapshot.total, 1200.5);
+
+  const badLedger = await fetch(`${app.url}/api/v1/compliance/ledger`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ gstin: BUYER, kind: 'credit' }),
+  });
+  assert.equal(badLedger.status, 422);
+
+  const notice = await fetch(`${app.url}/api/v1/compliance/notice`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ gstin: BUYER, reference: 'ASMT-10/2026/7', issuedAt: '2026-12-01', demand: '2500' }),
+  }).then((response) => response.json());
+  assert.equal(notice.notice.demand, 2500);
+
+  const obligations = await fetch(`${app.url}/api/v1/compliance/obligations`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ client: client.client, from: '2026-12-01', to: '2027-01-31' }),
+  }).then((response) => response.json());
+  assert.ok(obligations.obligations.some((entry) => entry.kind === 'GSTR3B'));
+
   const csv = `invoiceNumber,invoiceDate,invoiceType,supplierGstin,recipientGstin,placeOfSupply,description,hsn,uqc,quantity,unitPrice,rate
 INV-CSV-1,2026-07-10,B2B,${SUPPLIER},${BUYER},29,Widget,8471,NOS,2,500.00,18
 `;
@@ -374,4 +439,170 @@ test('API syncs returns through the GSP mock and archives them', async (t) => {
 
   const document = await fetch(`${app.url}/api/v1/gstn/archive/GSTR1/072026?gstin=${SUPPLIER}`).then((response) => response.json());
   assert.equal(document.document.fp, '072026');
+});
+
+test('API imports a purchase register, reconciles 2B and extracts invoice text', async (t) => {
+  const app = await startServer({ port: 0 });
+  t.after(() => app.close());
+
+  const purchaseCsv = [
+    'GSTIN of supplier,Supplier Invoice Number,Invoice Date,Taxable Value,Integrated Tax,Invoice Value',
+    `${SUPPLIER},inv-2026-27-1,10-07-2026,1000,180,1180`,
+  ].join('\n');
+  const imported = await fetch(`${app.url}/api/v1/import/purchases/csv`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ csv: purchaseCsv }),
+  }).then((response) => response.json());
+  assert.equal(imported.valid, true);
+  assert.equal(imported.count, 1);
+
+  const gstr2b = {
+    data: {
+      docdata: {
+        b2b: [
+          {
+            ctin: SUPPLIER,
+            inv: [
+              {
+                inum: 'INV/2026-27/0001',
+                invdt: '10-07-2026',
+                val: 1180,
+                itcavl: 'Y',
+                itms: [{ itm_det: { txval: 1000, iamt: 180 } }],
+              },
+            ],
+          },
+        ],
+        cdnr: [
+          {
+            ctin: SUPPLIER,
+            nt: [
+              {
+                nt_num: 'CN/1',
+                nt_dt: '15-07-2026',
+                typ: 'C',
+                val: 118,
+                itms: [{ itm_det: { txval: 100, iamt: 18 } }],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const reconciled = await fetch(`${app.url}/api/v1/recon/2b`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ gstr2b, purchaseRegisterCsv: purchaseCsv }),
+  }).then((response) => response.json());
+  assert.equal(reconciled.summary.matched, 1);
+  assert.equal(reconciled.summary.matchedNormalized, 1);
+  assert.equal(reconciled.summary.claimableItc, 180);
+  assert.equal(reconciled.notes.length, 1);
+  assert.equal(reconciled.ims.length, 2);
+
+  const extraction = await fetch(`${app.url}/api/v1/extract/invoice-text`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      text: `GSTIN: ${SUPPLIER}\nInvoice No: A-1\nInvoice Date: 10/07/2026\nGrand Total 1,180.00`,
+    }),
+  }).then((response) => response.json());
+  assert.equal(extraction.fields.supplierGstin.value, SUPPLIER);
+  assert.equal(extraction.fields.invoiceNumber.value, 'A-1');
+  assert.equal(extraction.fields.totalValue.value, 1180);
+
+  const missingText = await fetch(`${app.url}/api/v1/extract/invoice-text`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(missingText.status, 400);
+
+  const badRegister = await fetch(`${app.url}/api/v1/import/purchases/csv`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ csv: 'Nothing useful\n1,2' }),
+  });
+  assert.equal(badRegister.status, 422);
+});
+
+test('API estimates late fee and validates e-invoice arithmetic', async (t) => {
+  const app = await startServer({ port: 0 });
+  t.after(() => app.close());
+
+  const exposure = await fetch(`${app.url}/api/v1/compliance/exposure`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      asOf: '2026-12-09',
+      returns: [
+        {
+          kind: 'GSTR3B',
+          dueDate: '2026-11-20',
+          filedAt: '2026-12-01',
+          paidAt: '2026-12-01',
+          cashPayable: { igst: 0, cgst: 5000, sgst: 5000, cess: 0 },
+        },
+      ],
+    }),
+  }).then((response) => response.json());
+  assert.equal(exposure.totals.lateFee, 550);
+  assert.equal(exposure.totals.interest, 54.25);
+  assert.equal(exposure.rows[0].status, 'filed_late');
+  assert.ok(exposure.sources.some((source) => source.code === 'LATE_FEE'));
+
+  const payload = {
+    Version: '1.1',
+    TranDtls: { TaxSch: 'GST', SupTyp: 'B2B', RegRev: 'N' },
+    DocDtls: { Typ: 'INV', No: 'A-1', Dt: '10/07/2026' },
+    SellerDtls: { Gstin: SUPPLIER, Stcd: '27' },
+    BuyerDtls: { Gstin: BUYER, Pos: '29' },
+    ItemList: [
+      {
+        AssAmt: 1000,
+        GstRt: 18,
+        IgstAmt: 180,
+        CgstAmt: 0,
+        SgstAmt: 0,
+        CesAmt: 0,
+        StateCesAmt: 0,
+        OthChrg: 0,
+        TotItemVal: 1180,
+      },
+    ],
+    ValDtls: {
+      AssVal: 1000,
+      CgstVal: 0,
+      SgstVal: 0,
+      IgstVal: 180,
+      CesVal: 0,
+      StCesVal: 0,
+      RndOffAmt: 0,
+      TotInvVal: 1180,
+    },
+  };
+  const checked = await fetch(`${app.url}/api/v1/einvoice/validate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ payload }),
+  }).then((response) => response.json());
+  assert.equal(checked.valid, true, JSON.stringify(checked.errors));
+
+  payload.ValDtls.CgstVal = 90;
+  const split = await fetch(`${app.url}/api/v1/einvoice/validate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ payload }),
+  }).then((response) => response.json());
+  assert.equal(split.valid, false);
+  assert.ok(split.errors.some((error) => error.check === 'tax_split'));
+
+  const missing = await fetch(`${app.url}/api/v1/compliance/exposure`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(missing.status, 400);
 });

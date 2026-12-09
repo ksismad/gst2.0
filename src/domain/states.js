@@ -39,6 +39,7 @@ export const STATES = [
   { code: '25', name: 'Daman and Diu', type: 'ut', aliases: ['daman & diu', 'legacy'] },
   { code: '26', name: 'Dadra and Nagar Haveli and Daman and Diu', type: 'ut', aliases: ['dadra & nagar haveli', 'dnh', 'dd'] },
   { code: '27', name: 'Maharashtra', type: 'state' },
+  { code: '28', name: 'Andhra Pradesh (retired)', type: 'state', aliases: ['andhra pradesh old'] },
   { code: '29', name: 'Karnataka', type: 'state' },
   { code: '30', name: 'Goa', type: 'state' },
   { code: '31', name: 'Lakshadweep', type: 'ut' },
@@ -51,6 +52,7 @@ export const STATES = [
   { code: '38', name: 'Ladakh', type: 'ut' },
   { code: '96', name: 'Other Country', type: 'other', aliases: ['foreign', 'export'] },
   { code: '97', name: 'Other Territory', type: 'other', aliases: ['other'] },
+  { code: '99', name: 'Other Countries (OIDAR/UIN)', type: 'other', aliases: ['oidar', 'uin', 'non-resident'] },
 ];
 
 /** @type {Map<string, GstState>} */

@@ -11,6 +11,7 @@
  */
 
 import { validateGstin } from './gstin.js';
+import { validateIfsc, validatePan } from './india.js';
 import { dueDate } from '../documents/common.js';
 
 export const CLIENT_STATUSES = Object.freeze(['active', 'suspended', 'cancelled', 'provisional']);
@@ -97,11 +98,12 @@ function bankList(input) {
   return rows
     .map((entry) => {
       const number = text(entry?.accountNumber, 40);
+      const ifsc = text(entry?.ifsc, 11);
       return {
         bankName: text(entry?.bankName, 120),
         accountNumber: number,
         accountNumberMasked: number ? `••••${number.slice(-4)}` : null,
-        ifsc: text(entry?.ifsc, 11),
+        ifsc: ifsc ? ifsc.toUpperCase() : null,
         branch: text(entry?.branch, 120),
         primary: Boolean(entry?.primary),
       };
@@ -115,7 +117,7 @@ function signatoryList(input) {
     .map((entry) => ({
       name: text(entry?.name, 120),
       designation: text(entry?.designation, 80),
-      pan: text(entry?.pan, 10),
+      pan: text(entry?.pan, 10)?.toUpperCase() ?? null,
       din: text(entry?.din, 8),
       email: text(entry?.email, 254),
     }))
@@ -131,6 +133,20 @@ export function buildClient(input = {}) {
   const check = validateGstin(input.gstin ?? input.GSTIN ?? '');
   const errors = [...check.errors];
   const warnings = [];
+
+  const declaredPan = text(input.pan, 10)?.toUpperCase() ?? null;
+  const panCheck = validatePan(declaredPan ?? check.pan ?? '');
+  if (declaredPan && check.pan && declaredPan !== check.pan) {
+    errors.push({
+      code: 'PAN_MISMATCH',
+      message: `declared PAN ${declaredPan} does not match the PAN inside GSTIN ${check.pan}`,
+    });
+  } else if (declaredPan && !panCheck.valid) {
+    errors.push({
+      code: 'PAN',
+      message: `declared PAN ${declaredPan} is not shaped like a PAN`,
+    });
+  }
 
   const status = normaliseEnum(input.status ?? 'active', CLIENT_STATUSES, 'active');
   const scheme = normaliseEnum(input.scheme, SCHEMES, 'regular');
@@ -178,6 +194,32 @@ export function buildClient(input = {}) {
     null;
   if (primaryContact && !primaryContact.primary) primaryContact.primary = true;
 
+  const bankAccounts = bankList(input.bankAccounts ?? input.bank);
+  for (const bank of bankAccounts) {
+    if (bank.ifsc && !validateIfsc(bank.ifsc).valid) {
+      errors.push({
+        code: 'IFSC',
+        message: `bank IFSC ${bank.ifsc} must be four letters, 0, then six letters or digits`,
+      });
+    }
+    if (bank.accountNumber && !bank.ifsc) {
+      warnings.push({
+        code: 'BANK_IFSC_MISSING',
+        message: `bank account ending ${bank.accountNumber.slice(-4) || '----'} has no IFSC`,
+      });
+    }
+  }
+
+  const signatories = signatoryList(input.signatories ?? input.signatory);
+  for (const signatory of signatories) {
+    if (signatory.pan && !validatePan(signatory.pan).valid) {
+      errors.push({
+        code: 'SIGNATORY_PAN',
+        message: `signatory PAN ${signatory.pan} is not shaped like a PAN`,
+      });
+    }
+  }
+
   if (scheme === 'composition' && aggregateTurnover !== null) {
     const limit = 1_50_00_000;
     if (aggregateTurnover > limit) {
@@ -202,7 +244,7 @@ export function buildClient(input = {}) {
       gstin: check.gstin ?? String(input.gstin ?? '').toUpperCase(),
       legalName,
       tradeName: text(input.tradeName),
-      pan: check.pan ?? text(input.pan, 10),
+      pan: check.pan ?? panCheck.pan ?? null,
       entityType: check.panEntityType ?? null,
       constitution,
       stateCode: check.stateCode ?? null,
@@ -219,8 +261,8 @@ export function buildClient(input = {}) {
       turnoverYear: text(input.turnoverYear, 7) ?? CURRENT_FY(),
       contacts,
       addresses,
-      bankAccounts: bankList(input.bankAccounts ?? input.bank),
-      signatories: signatoryList(input.signatories ?? input.signatory),
+      bankAccounts,
+      signatories,
       tags: [...new Set((Array.isArray(input.tags) ? input.tags : String(input.tags ?? '').split(',')).map((tag) => text(tag, 40)).filter(Boolean))],
       notes: text(input.notes, 4000),
       source: text(input.source, 20) ?? 'manual',

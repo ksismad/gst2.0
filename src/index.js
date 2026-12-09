@@ -13,7 +13,9 @@ export {
   gstinCheckDigit,
   normalizeGstin,
   PAN_ENTITY_TYPES,
+  REGISTRATION_TYPES,
 } from './domain/gstin.js';
+export { estimateExposure, estimateReturnExposure, DEFAULT_EXPOSURE_POLICY } from './domain/exposure.js';
 export {
   parseScaled,
   toPaise,
@@ -64,6 +66,7 @@ export { buildGstr3b, computeLiability } from './documents/gstr3b.js';
 export { parseCsv, parseInvoiceCsv, invoicesToCsv } from './documents/csv.js';
 export { salesReport } from './documents/reports.js';
 export { reconcile2b, planIms, normalizeGstr2b } from './documents/recon.js';
+export { checkEInvoiceArithmetic } from './documents/einvoice-check.js';
 export { syncReturns, periodRange } from './documents/sync.js';
 export {
   GST_FORMS,

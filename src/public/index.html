@@ -476,6 +476,29 @@ INV/2026-27/0100,2026-07-10,B2B,27AAGCB7383J1Z8,29AAACR5055K1Z3,Example Buyer Tr
       </div>
       <div id="data-summary" class="summary">No import yet.</div>
       <div class="card">
+        <div class="card-head"><h2>Reconcile GSTR-2B</h2><button class="primary" id="recon-run">Reconcile</button></div>
+        <p class="hint">Paste the GSTR-2B JSON downloaded from the portal and a purchase register CSV. Matching is exact first, then normalised for separators and leading zeros. Credit and debit notes are matched separately; blocked ITC is never counted as claimable.</p>
+        <label>GSTR-2B JSON<textarea id="recon-2b" class="code" spellcheck="false"></textarea></label>
+        <label>Purchase register CSV<textarea id="recon-purchases" class="code" spellcheck="false"></textarea></label>
+        <div id="recon-summary" class="summary">No reconciliation yet.</div>
+        <details><summary>Rows and IMS plan</summary><pre id="recon-out"></pre></details>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Extract invoice text</h2><button class="ghost" id="extract-run">Extract fields</button></div>
+        <p class="hint">Text only. Copy text from a PDF, email or OCR result; this does not parse PDFs or images. Every field shows its confidence and source line, and a field that cannot be read stays missing.</p>
+        <textarea id="extract-text" class="code" spellcheck="false"></textarea>
+        <div id="extract-summary" class="summary">No extraction yet.</div>
+        <details><summary>Fields and evidence</summary><pre id="extract-out"></pre></details>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Estimate late fee and interest</h2><button class="ghost" id="exposure-run">Estimate</button></div>
+        <p class="hint">Late fee under s.47 and interest under s.50, from return due dates, filing dates and the net cash liability after set-off. A missing cash figure leaves interest unknown, never zero. Confirm the notification for the period before paying.</p>
+        <label>As of <input type="date" id="exposure-asof"></label>
+        <label>Return periods JSON<textarea id="exposure-returns" class="code" spellcheck="false"></textarea></label>
+        <div id="exposure-summary" class="summary">No estimate yet.</div>
+        <details><summary>Rows, notes and rules</summary><pre id="exposure-out"></pre></details>
+      </div>
+      <div class="card">
         <div class="card-head"><h2>Workspace</h2></div>
         <div class="row">
           <button class="ghost" id="data-export-json">Export JSON</button>

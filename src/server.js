@@ -32,8 +32,24 @@ import {
   ADDRESS_TYPES,
   COMPLETENESS_FIELDS,
 } from './domain/client-master.js';
+import {
+  buildLedgerSnapshot,
+  buildNotice,
+  buildSyncRecord,
+  partyCompliance,
+  complianceDashboard,
+  obligationWindow,
+  COMPLIANCE_SOURCES,
+  LEDGER_KINDS,
+  NOTICE_STATUSES,
+  SYNC_SCOPES,
+} from './domain/compliance.js';
 import { salesReport } from './documents/reports.js';
 import { reconcile2b, planIms } from './documents/recon.js';
+import { parsePurchaseCsv } from './documents/purchase-import.js';
+import { extractInvoiceText } from './documents/extract.js';
+import { checkEInvoiceArithmetic } from './documents/einvoice-check.js';
+import { DEFAULT_EXPOSURE_POLICY, estimateExposure } from './domain/exposure.js';
 import { syncReturns } from './documents/sync.js';
 import {
   GST_FORMS,
@@ -295,9 +311,13 @@ async function handle(request, response) {
         hsn: 'longest-prefix lookup with importable dataset',
         clientMaster:
           'GSTIN-validated client records with constitution, scheme, contacts, addresses, banks, signatories, completeness scoring, compliance due dates, dashboard aggregation and CSV import/export',
-        registerImport: 'sales-register CSV to computed invoices',
         reports: 'sales, rate-wise, HSN, party, type and month summaries',
-        gstr2bReconciliation: '2B vs purchase books matching with tolerance, duplicate detection and IMS plan',
+        gstr2bReconciliation:
+          '2B vs purchase books with exact-then-normalised invoice matching, per-field tolerance, duplicate detection, credit/debit notes, ITC availability and IMS plan',
+        registerImport: 'sales-register and purchase-register CSV to computed/reconcilable rows',
+        invoiceExtraction: 'text-only invoice field extraction with confidence, evidence lines and explicit missing fields',
+        einvoiceArithmetic: 'IRP payload arithmetic, document-head sums and place-of-supply tax split with named field paths',
+        complianceExposure: 'late-fee and interest estimates from return due dates, filing dates and net cash liability, with an overridable policy',
         gstnSession: 'licensed GSP token session, return download and upload',
         gstnSync: 'bulk pull by period, optional draft upload and local archive',
         formsCatalog: 'public GST form set with who/frequency/purpose/due and build/download/upload support',
@@ -409,6 +429,65 @@ async function handle(request, response) {
     return send(response, 200, clientCompleteness(body.client ?? body));
   }
 
+  if (method === 'GET' && path === '/api/v1/compliance/schema') {
+    return send(response, 200, {
+      sources: COMPLIANCE_SOURCES,
+      ledgerKinds: LEDGER_KINDS,
+      noticeStatuses: NOTICE_STATUSES,
+      syncScopes: SYNC_SCOPES,
+      obligationStates: ['filed', 'filed_late', 'overdue', 'pending', 'not_applicable'],
+      freshness: ['fresh', 'aging', 'stale', 'never', 'unknown'],
+      riskLevels: ['healthy', 'watch', 'high'],
+      exposure: {
+        defaultPolicy: DEFAULT_EXPOSURE_POLICY,
+        note: 'Late fee under s.47 and interest under s.50 are estimates. Override the policy per call and confirm the notification before paying.',
+      },
+      notes: 'Compliance facts come from a licensed GSP session, a portal JSON import or manual entry. Nothing here is fetched from gst.gov.in.',
+    });
+  }
+
+  if (method === 'POST' && path === '/api/v1/compliance/party') {
+    const body = await readBody(request);
+    if (!body.client || typeof body.client !== 'object') return fail(response, 400, 'CLIENT_REQUIRED', 'body.client must be a client record');
+    return send(response, 200, partyCompliance(body.client, body));
+  }
+
+  if (method === 'POST' && path === '/api/v1/compliance/dashboard') {
+    const body = await readBody(request);
+    if (!Array.isArray(body.clients)) return fail(response, 400, 'CLIENTS_REQUIRED', 'body.clients must be an array');
+    return send(response, 200, complianceDashboard(body));
+  }
+
+  if (method === 'POST' && path === '/api/v1/compliance/obligations') {
+    const body = await readBody(request);
+    const client = body.client ?? body;
+    return send(response, 200, { client: client.gstin ?? null, obligations: obligationWindow(client, body) });
+  }
+
+  if (method === 'POST' && path === '/api/v1/compliance/ledger') {
+    const body = await readBody(request);
+    const result = buildLedgerSnapshot(body.ledger ?? body);
+    return send(response, result.valid ? 200 : 422, result);
+  }
+
+  if (method === 'POST' && path === '/api/v1/compliance/notice') {
+    const body = await readBody(request);
+    const result = buildNotice(body.notice ?? body);
+    return send(response, result.valid ? 200 : 422, result);
+  }
+
+  if (method === 'POST' && path === '/api/v1/compliance/sync-record') {
+    const body = await readBody(request);
+    const result = buildSyncRecord(body.sync ?? body);
+    return send(response, result.valid ? 200 : 422, result);
+  }
+
+  if (method === 'POST' && path === '/api/v1/compliance/exposure') {
+    const body = await readBody(request);
+    if (!Array.isArray(body.returns)) return fail(response, 400, 'RETURNS_REQUIRED', 'body.returns must be an array of return periods');
+    return send(response, 200, estimateExposure(body));
+  }
+
   if (method === 'POST' && path === '/api/v1/import/invoices/csv') {
     const body = await readBody(request);
     if (typeof body.csv !== 'string') return fail(response, 400, 'CSV_REQUIRED', 'body.csv must be a CSV string');
@@ -423,6 +502,22 @@ async function handle(request, response) {
       }
     }
     return send(response, 200, { count: invoices.length, invoices, errors });
+  }
+
+  if (method === 'POST' && path === '/api/v1/import/purchases/csv') {
+    const body = await readBody(request);
+    if (typeof body.csv !== 'string') return fail(response, 400, 'CSV_REQUIRED', 'body.csv must be a CSV string');
+    const parsed = parsePurchaseCsv(body.csv);
+    return send(response, parsed.valid ? 200 : 422, parsed);
+  }
+
+  if (method === 'POST' && path === '/api/v1/extract/invoice-text') {
+    const body = await readBody(request);
+    if (typeof body.text !== 'string') return fail(response, 400, 'TEXT_REQUIRED', 'body.text must be a string');
+    if (body.text.length > 1_000_000) {
+      return fail(response, 413, 'TEXT_TOO_LARGE', 'body.text exceeds 1,000,000 characters');
+    }
+    return send(response, 200, extractInvoiceText(body.text));
   }
 
   if (method === 'POST' && path === '/api/v1/reports/sales') {
@@ -443,8 +538,13 @@ async function handle(request, response) {
       purchases = [...purchases, ...parsed.invoices];
       csvErrors = parsed.errors;
     }
+    if (typeof body.purchaseRegisterCsv === 'string' && body.purchaseRegisterCsv.trim() !== '') {
+      const parsed = parsePurchaseCsv(body.purchaseRegisterCsv);
+      purchases = [...purchases, ...parsed.rows];
+      csvErrors = [...csvErrors, ...parsed.errors];
+    }
     if (purchases.length === 0) {
-      return fail(response, 400, 'PURCHASES_REQUIRED', 'provide body.purchases or body.purchasesCsv');
+      return fail(response, 400, 'PURCHASES_REQUIRED', 'provide body.purchases, body.purchasesCsv or body.purchaseRegisterCsv');
     }
     const result = reconcile2b({ gstr2b: portal, purchases, tolerance: body.tolerance });
     return send(response, 200, { ...result, ims: planIms(result), csvErrors });
@@ -626,6 +726,12 @@ async function handle(request, response) {
     }
   }
 
+  if (method === 'POST' && path === '/api/v1/einvoice/validate') {
+    const body = await readBody(request);
+    const payload = body.payload ?? body;
+    return send(response, 200, checkEInvoiceArithmetic(payload, { tolerance: body.tolerance }));
+  }
+
   if (method === 'POST' && path === '/api/v1/einvoice/irn') {
     const client = irpFromEnv();
     if (!client) {
@@ -713,7 +819,18 @@ async function handle(request, response) {
         'POST /api/v1/clients/dashboard',
         'POST /api/v1/clients/due-dates',
         'POST /api/v1/clients/completeness',
+        'GET /api/v1/compliance/schema',
+        'POST /api/v1/compliance/party',
+        'POST /api/v1/compliance/dashboard',
+        'POST /api/v1/compliance/obligations',
+        'POST /api/v1/compliance/ledger',
+        'POST /api/v1/compliance/notice',
+        'POST /api/v1/compliance/sync-record',
+        'POST /api/v1/compliance/exposure',
+        'POST /api/v1/einvoice/validate',
         'POST /api/v1/import/invoices/csv',
+        'POST /api/v1/import/purchases/csv',
+        'POST /api/v1/extract/invoice-text',
         'POST /api/v1/reports/sales',
         'POST /api/v1/recon/2b',
         'GET /api/v1/gstn/session',
