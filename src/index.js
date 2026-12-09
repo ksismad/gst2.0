@@ -50,6 +50,9 @@ export { buildGstr1, validateGstr1, B2CL_THRESHOLD_PAISE } from './documents/gst
 export { buildGstr3b, computeLiability } from './documents/gstr3b.js';
 export { parseCsv, parseInvoiceCsv, invoicesToCsv } from './documents/csv.js';
 export { salesReport } from './documents/reports.js';
+export { reconcile2b, planIms, normalizeGstr2b } from './documents/recon.js';
+export { syncReturns, periodRange } from './documents/sync.js';
+export { createFileArchive } from './storage/archive.js';
 
 export { IrpClient, buildEInvoicePayload, validateEInvoicePayload, EINVOICE_VERSION } from './providers/irp.js';
 export { EwbClient, buildEwbPayload, validateEwbPayload } from './providers/ewb.js';

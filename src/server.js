@@ -19,6 +19,9 @@ import { dueDate } from './documents/common.js';
 import { parseCsv, parseInvoiceCsv } from './documents/csv.js';
 import { partiesFromRows, buildParty } from './domain/party.js';
 import { salesReport } from './documents/reports.js';
+import { reconcile2b, planIms } from './documents/recon.js';
+import { syncReturns } from './documents/sync.js';
+import { createFileArchive } from './storage/archive.js';
 import { IrpClient } from './providers/irp.js';
 import { EwbClient } from './providers/ewb.js';
 import { GstnClient } from './providers/gstn.js';
@@ -127,8 +130,52 @@ function gstnFromEnv() {
       clientSecret: env.GST_GSP_CLIENT_SECRET,
       appKey: env.GST_GSP_APP_KEY,
     },
+    paths: gspPathsFromEnv(env.GST_GSP_PATHS),
   });
   return gstnClient;
+}
+
+/**
+ * Optional endpoint overrides for a provider whose paths differ, as JSON:
+ *   {"token":"/oauth/token","sessions":"/taxpayer/sessions",
+ *    "sessionById":"/taxpayer/sessions/{id}",
+ *    "returnByPeriod":"/returns/{type}/{period}"}
+ * Paths are templates; functions cannot be expressed in an env var.
+ */
+function gspPathsFromEnv(text) {
+  if (!text) return undefined;
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new GstApiError('GST_GSP_PATHS is not valid JSON', { code: 'GSP_CONFIG' });
+  }
+  const expand = (template, values) =>
+    String(template).replace(/\{(\w+)\}/g, (_match, key) => encodeURIComponent(values[key] ?? ''));
+  const paths = {};
+  if (parsed.token) paths.token = String(parsed.token);
+  if (parsed.sessions) paths.sessions = String(parsed.sessions);
+  if (parsed.sessionById) paths.sessionById = (id) => expand(parsed.sessionById, { id });
+  if (parsed.returnByPeriod) paths.returnByPeriod = (type, period) => expand(parsed.returnByPeriod, { type, period });
+  return paths;
+}
+
+let gstnArchiveInstance = null;
+function gstnArchive() {
+  gstnArchiveInstance ??= createFileArchive({ root: process.env.GST_ARCHIVE_DIR || 'data/gstn' });
+  return gstnArchiveInstance;
+}
+
+/**
+ * Serverless filesystems are read-only and ephemeral. Vercel sets VERCEL=1, so
+ * the sync still returns documents inline but skips the disk archive unless the
+ * deployment mounts writable storage and sets GST_ARCHIVE_DISABLE=0.
+ */
+function archiveWritable() {
+  if (process.env.GST_ARCHIVE_DISABLE === '1') return false;
+  if (process.env.GST_ARCHIVE_DISABLE === '0') return true;
+  if (process.env.GST_ARCHIVE_DIR) return true;
+  return !process.env.VERCEL;
 }
 
 function gspNotConfigured(response) {
@@ -160,10 +207,30 @@ async function handle(request, response) {
   if (method === 'OPTIONS') {
     response.writeHead(204, {
       'access-control-allow-origin': '*',
-      'access-control-allow-headers': 'content-type',
-      'access-control-allow-methods': 'GET,POST,OPTIONS',
+      'access-control-allow-headers': 'content-type, x-api-token, authorization',
+      'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS',
     });
     return response.end();
+  }
+
+  // Provider routes spend real credentials, so they can be locked with one env
+  // var when the workbench is deployed publicly. Everything else stays open.
+  const providerRoute =
+    path.startsWith('/api/v1/gstn/') || path.startsWith('/api/v1/einvoice') || path === '/api/v1/ewaybill';
+  const requiredToken = process.env.GST_API_TOKEN;
+  if (requiredToken && providerRoute) {
+    const header = request.headers['x-api-token'];
+    const bearer = String(request.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+    const supplied = Array.isArray(header) ? header[0] : header;
+    if ((supplied || bearer) !== requiredToken) {
+      return fail(
+        response,
+        401,
+        'API_TOKEN_REQUIRED',
+        'provider routes are protected',
+        'Send the value of GST_API_TOKEN in the x-api-token header. The workbench asks for it on the Portal tab.',
+      );
+    }
   }
 
   if (method === 'GET' && path === '/healthz') {
@@ -171,6 +238,7 @@ async function handle(request, response) {
       status: 'ok',
       service: 'gst-forge',
       providers: { irp: Boolean(irpFromEnv()), ewb: Boolean(ewbFromEnv()), gsp: Boolean(gstnFromEnv()) },
+      providerRoutesProtected: Boolean(process.env.GST_API_TOKEN),
       hsnData: 'sample',
     });
   }
@@ -190,15 +258,15 @@ async function handle(request, response) {
         clientMaster: 'GSTIN-validated client records, CSV import and export',
         registerImport: 'sales-register CSV to computed invoices',
         reports: 'sales, rate-wise, HSN, party, type and month summaries',
+        gstr2bReconciliation: '2B vs purchase books matching with tolerance, duplicate detection and IMS plan',
         gstnSession: 'licensed GSP token session, return download and upload',
+        gstnSync: 'bulk pull by period, optional draft upload and local archive',
       },
       notImplemented: {
         gstr9: 'annual return and reconciliation',
         gstr9c: 'reconciliation statement',
-        gstr2bReconciliation: 'ITC matching against 2A/2B',
-        ims: 'Invoice Management System actions',
         isd: 'GSTR-6 distribution',
-        filing: 'upload/filing is done on gst.gov.in',
+        filing: 'final filing stays on gst.gov.in or with the GSP',
       },
       notices: [SAMPLE_DATA_NOTICE],
     });
@@ -274,6 +342,24 @@ async function handle(request, response) {
     return send(response, 200, salesReport(invoices));
   }
 
+  if (method === 'POST' && path === '/api/v1/recon/2b') {
+    const body = await readBody(request);
+    const portal = body.gstr2b ?? body.portal ?? (body.docdata || body.b2b ? body : null);
+    if (!portal) return fail(response, 400, 'GSTR2B_REQUIRED', 'provide body.gstr2b (the downloaded 2B document)');
+    let purchases = Array.isArray(body.purchases) ? body.purchases : [];
+    let csvErrors = [];
+    if (typeof body.purchasesCsv === 'string' && body.purchasesCsv.trim() !== '') {
+      const parsed = parseInvoiceCsv(body.purchasesCsv);
+      purchases = [...purchases, ...parsed.invoices];
+      csvErrors = parsed.errors;
+    }
+    if (purchases.length === 0) {
+      return fail(response, 400, 'PURCHASES_REQUIRED', 'provide body.purchases or body.purchasesCsv');
+    }
+    const result = reconcile2b({ gstr2b: portal, purchases, tolerance: body.tolerance });
+    return send(response, 200, { ...result, ims: planIms(result), csvErrors });
+  }
+
   if (method === 'POST' && path === '/api/v1/tax/compute') {
     const body = await readBody(request);
     const invoice = preparedInvoice(asInvoice(body));
@@ -302,9 +388,53 @@ async function handle(request, response) {
     return send(response, 200, computeLiability({ liability: body.liability ?? {}, credit: body.credit ?? {} }));
   }
 
-  if (path === '/api/v1/gstn/session' || path.startsWith('/api/v1/gstn/returns/')) {
+  if (method === 'GET' && path === '/api/v1/gstn/archive') {
+    const gstin = url.searchParams.get('gstin') ?? undefined;
+    if (gstin && !validateGstin(gstin).valid) return fail(response, 422, 'GSTIN', 'gstin must be a valid GSTIN');
+    const limit = Number(url.searchParams.get('limit') ?? 200);
+    const items = await gstnArchive().list({ gstin, limit: Number.isFinite(limit) ? Math.min(Math.max(limit, 1), 1000) : 200 });
+    return send(response, 200, { root: gstnArchive().root, count: items.length, items });
+  }
+
+  const archiveMatch = /^\/api\/v1\/gstn\/archive\/([^/]+)\/(\d{6})$/.exec(path);
+  if (method === 'GET' && archiveMatch) {
+    const gstin = url.searchParams.get('gstin');
+    if (!gstin) return fail(response, 400, 'GSTIN_REQUIRED', 'pass ?gstin= to select the archive');
+    if (!validateGstin(gstin).valid) return fail(response, 422, 'GSTIN', 'gstin must be a valid GSTIN');
+    const document = await gstnArchive().read({
+      gstin,
+      returnType: decodeURIComponent(archiveMatch[1]),
+      period: archiveMatch[2],
+    });
+    if (!document) {
+      return fail(response, 404, 'ARCHIVE_MISS', `no archived ${archiveMatch[1]} ${archiveMatch[2]} for ${gstin}`);
+    }
+    return send(response, 200, document);
+  }
+
+  if (path === '/api/v1/gstn/session' || path === '/api/v1/gstn/sync' || path.startsWith('/api/v1/gstn/returns/')) {
     const client = gstnFromEnv();
     if (!client) return gspNotConfigured(response);
+
+    if (method === 'POST' && path === '/api/v1/gstn/sync') {
+      const body = await readBody(request);
+      const gstin = body.gstin ?? client.session?.gstin;
+      if (!gstin) return fail(response, 400, 'GSTIN_REQUIRED', 'body.gstin is required when no session is open');
+      if (!body.from || !body.to) return fail(response, 400, 'PERIOD_RANGE_REQUIRED', 'body.from and body.to are required as MMYYYY');
+      if (client.connected && client.session.gstin !== validateGstin(gstin).gstin) await client.closeSession();
+      const result = await syncReturns({
+        client,
+        gstin,
+        from: body.from,
+        to: body.to,
+        returnTypes: body.returnTypes,
+        drafts: body.drafts,
+        verifyUploads: body.verifyUploads,
+        maxPeriods: body.maxPeriods,
+        archive: archiveWritable() ? gstnArchive() : null,
+      });
+      return send(response, result.ok ? 200 : 207, result);
+    }
 
     if (method === 'GET' && path === '/api/v1/gstn/session') {
       return send(response, 200, {
@@ -327,11 +457,21 @@ async function handle(request, response) {
     if (match) {
       const returnType = decodeURIComponent(match[1]);
       const period = match[2];
+      const ensureSession = async (gstin) => {
+        if (!gstin) return;
+        const check = validateGstin(gstin);
+        if (!check.valid) throw new GstApiError('cannot open a session for an invalid GSTIN', { code: 'GSTIN', body: check.errors });
+        if (client.connected && client.session.gstin === check.gstin) return;
+        if (client.connected) await client.closeSession();
+        await client.createSession(check.gstin);
+      };
       if (method === 'GET') {
+        await ensureSession(url.searchParams.get('gstin'));
         return send(response, 200, await client.download({ returnType, period }));
       }
       if (method === 'POST') {
         const body = await readBody(request);
+        await ensureSession(body.gstin);
         return send(response, 200, await client.upload({ returnType, period, document: body.document ?? body }));
       }
     }
@@ -414,9 +554,13 @@ async function handle(request, response) {
         'POST /api/v1/parties/import',
         'POST /api/v1/import/invoices/csv',
         'POST /api/v1/reports/sales',
+        'POST /api/v1/recon/2b',
         'GET /api/v1/gstn/session',
         'POST /api/v1/gstn/session',
         'DELETE /api/v1/gstn/session',
+        'POST /api/v1/gstn/sync',
+        'GET /api/v1/gstn/archive?gstin=:gstin',
+        'GET /api/v1/gstn/archive/:type/:period?gstin=:gstin',
         'GET /api/v1/gstn/returns/:type/:period',
         'POST /api/v1/gstn/returns/:type/:period',
         'POST /api/v1/einvoice/irn',
@@ -431,8 +575,7 @@ async function handle(request, response) {
   return fail(response, 404, 'NOT_FOUND', `no route for ${method} ${path}`);
 }
 
-async function dispatch(request, response) {
-  try {
+export async function dispatch(request, response) {  try {
     await handle(request, response);
   } catch (error) {
     if (error instanceof GstValidationError) {

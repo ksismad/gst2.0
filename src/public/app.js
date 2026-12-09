@@ -773,12 +773,31 @@
 
   // --------------------------------------------------------------------- portal
 
+  function portalRequest(path, options = {}) {
+    const token = $('portal-token').value.trim();
+    return api(path, {
+      ...options,
+      headers: {
+        ...(options.headers ?? {}),
+        ...(token ? { 'x-api-token': token } : {}),
+      },
+    });
+  }
+
+  function portalPost(path, body) {
+    return portalRequest(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
   function portalSummary(text, tone) {
     setSummary('portal-summary', text, tone);
   }
 
   async function createPortalSession() {
-    const result = await post('/api/v1/gstn/session', { gstin: $('portal-gstin').value.trim() });
+    const result = await portalPost('/api/v1/gstn/session', { gstin: $('portal-gstin').value.trim() });
     const data = result.data;
     if (!result.ok) {
       portalSummary(errorBanner(data), 'bad');
@@ -794,7 +813,9 @@
   async function portalDownload() {
     const type = $('portal-return').value;
     const period = $('portal-period').value.trim();
-    const result = await api(`/api/v1/gstn/returns/${encodeURIComponent(type)}/${encodeURIComponent(period)}`);
+    const result = await portalRequest(
+      `/api/v1/gstn/returns/${encodeURIComponent(type)}/${encodeURIComponent(period)}?gstin=${encodeURIComponent($('portal-gstin').value.trim())}`,
+    );
     const data = result.data;
     if (!result.ok) {
       portalSummary(errorBanner(data), 'bad');
@@ -816,7 +837,7 @@
       portalSummary(`<span class="bad">No draft</span> · build a ${esc(type)} document in its tab first`, 'bad');
       return;
     }
-    const result = await post(`/api/v1/gstn/returns/${encodeURIComponent(type)}/${encodeURIComponent(period)}`, { document });
+    const result = await portalPost(`/api/v1/gstn/returns/${encodeURIComponent(type)}/${encodeURIComponent(period)}`, { document, gstin: $('portal-gstin').value.trim() });
     const data = result.data;
     if (!result.ok) {
       portalSummary(errorBanner(data), 'bad');
@@ -830,7 +851,7 @@
   }
 
   async function closePortalSession() {
-    const result = await api('/api/v1/gstn/session', { method: 'DELETE' });
+    const result = await portalRequest('/api/v1/gstn/session', { method: 'DELETE' });
     const data = result.data;
     if (!result.ok) {
       portalSummary(errorBanner(data), 'bad');
@@ -839,6 +860,83 @@
     }
     portalSummary(data.closed ? 'Session closed.' : 'No session was open.');
     print('portal-out', data);
+  }
+
+  function syncBadge(status) {
+    const tone = status === 'FAILED' ? 'bad' : status === 'UPLOAD_UNVERIFIED' ? 'warn' : status === 'EMPTY' ? 'muted' : 'good';
+    return `<span class="${tone}">${esc(String(status ?? '').replace(/_/g, ' '))}</span>`;
+  }
+
+  function renderSyncItems(items) {
+    const body = $('sync-table');
+    if (!items.length) {
+      body.innerHTML = '<tr><td colspan="4" class="empty">No sync yet.</td></tr>';
+      return;
+    }
+    body.innerHTML = items
+      .map((item) => `<tr>
+        <td>${esc(item.returnType)}</td>
+        <td>${esc(item.period)}</td>
+        <td>${syncBadge(item.status)}</td>
+        <td>${item.error ? esc(`${item.error.code}: ${item.error.message}`) : esc(item.upload?.ackNo ?? item.providerStatus ?? '—')}</td>
+      </tr>`)
+      .join('');
+  }
+
+  async function runSync() {
+    const gstin = $('portal-gstin').value.trim();
+    const from = $('sync-from').value.trim();
+    const to = $('sync-to').value.trim();
+    const returnTypes = [...document.querySelectorAll('#sync-types input:checked')].map((input) => input.value);
+    if (!/^\d{6}$/.test(from) || !/^\d{6}$/.test(to)) {
+      setSummary('sync-summary', '<span class="bad">Periods must be MMYYYY</span>', 'bad');
+      return;
+    }
+    if (returnTypes.length === 0) {
+      setSummary('sync-summary', '<span class="bad">Pick at least one return</span>', 'bad');
+      return;
+    }
+
+    const body = { gstin, from, to, returnTypes };
+    if ($('sync-upload').checked) {
+      if (from !== to) {
+        setSummary('sync-summary', '<span class="bad">A draft upload needs one period</span> · set From and To to the same MMYYYY', 'bad');
+        return;
+      }
+      const drafts = [];
+      if (returnTypes.includes('GSTR1') && lastGstr1) drafts.push({ returnType: 'GSTR1', period: from, document: lastGstr1 });
+      if (returnTypes.includes('GSTR3B') && lastGstr3b) drafts.push({ returnType: 'GSTR3B', period: from, document: lastGstr3b });
+      if (drafts.length === 0) {
+        setSummary('sync-summary', '<span class="bad">No built draft</span> · build GSTR-1 or GSTR-3B in its tab first', 'bad');
+        return;
+      }
+      body.drafts = drafts;
+    }
+
+    setSummary('sync-summary', 'Syncing…');
+    const result = await portalPost('/api/v1/gstn/sync', body);
+    const data = result.data;
+    if (!result.ok && !data?.summary) {
+      setSummary('sync-summary', errorBanner(data), 'bad');
+      print('portal-out', data);
+      return;
+    }
+    renderSyncItems(data.items ?? []);
+    print('portal-out', data);
+    const summary = data.summary ?? {};
+    setSummary(
+      'sync-summary',
+      [
+        `<span class="${data.ok ? 'good' : 'warn'}">${data.ok ? 'Sync complete' : 'Sync finished with errors'}</span>`,
+        `${summary.downloaded ?? 0} downloaded`,
+        `${summary.empty ?? 0} empty`,
+        `${summary.uploaded ?? 0} uploaded`,
+        `${summary.archived ?? 0} archived`,
+        `${summary.failed ?? 0} failed`,
+        data.sessionLost ? '<span class="bad">session lost — reconnect</span>' : '',
+      ].filter(Boolean).join(' · '),
+      data.ok ? '' : 'bad',
+    );
   }
 
   // ------------------------------------------------------------------ download
@@ -1026,6 +1124,7 @@
     $('portal-download').addEventListener('click', () => { portalDownload(); });
     $('portal-upload').addEventListener('click', () => { portalUpload(); });
     $('portal-close').addEventListener('click', () => { closePortalSession(); });
+    $('sync-run').addEventListener('click', () => { runSync(); });
 
     $('gstin-input').addEventListener('keydown', (event) => { if (event.key === 'Enter') validateGstin(); });
     $('hsn-input').addEventListener('keydown', (event) => { if (event.key === 'Enter') lookupHsn(); });
@@ -1064,6 +1163,8 @@
     $('g1-fp').value = period;
     $('b3-period').value = period;
     $('portal-period').value = period;
+    $('sync-from').value = period;
+    $('sync-to').value = period;
 
     fillInvoiceForm(exampleInvoice(date));
     $('g1-invoices').value = JSON.stringify(exampleInvoices(date), null, 2);

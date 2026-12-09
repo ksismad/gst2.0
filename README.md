@@ -56,13 +56,14 @@ Mapped against the feature list on ClearTax's public GST product page.
 | Sales register CSV import | ✅ | one row per line; rows grouped by invoice number |
 | Reports | ✅ | sales, rate-wise, HSN, party, type and month summaries |
 | Workbench / dashboard | ✅ | `/` serves the browser UI and workspace totals |
-| Portal session / return sync | ⚠️ | licensed GSP token API; no password or CAPTCHA automation |
-| Uploading / filing | ⚠️ | GSP draft upload adapter; final filing stays with the portal/provider |
-| GSTR-2A/2B reconciliation | ❌ | not built |
-| IMS actions | ❌ | not built |
+| Portal session / return sync | ✅ | licensed GSP token API; bulk period sync and archive |
+| Uploading / filing | ⚠️ | GSP draft upload + verify; final filing stays with the portal/provider |
+| GSTR-2A/2B reconciliation | ✅ | 2B vs books matching, tolerance, duplicates, IMS plan |
+| IMS actions | ⚠️ | action plan only; no IMS API calls |
 | GSTR-9 / 9C | ❌ | not built |
 | GSTR-4 / 6 / 7 / 8 | ❌ | not built |
 | GL/ERP streaming | ❌ | not built |
+| Deploy anywhere | ✅ | single Node server, Vercel function adapter, GitHub Actions |
 
 Everything listed as ✅ is covered by the test suite.
 
@@ -299,6 +300,90 @@ The bundled mock exposes `/gsp/v1/token`, `/gsp/v1/sessions` and
 `/gsp/v1/returns/...` so the flow can be exercised offline. It is a test double,
 not a GSP or GSTN. Without a provider, the routes return `501` and the workbench
 tells you to import portal downloads manually.
+
+### Automated sync
+
+Manual JSON round-trips are the fallback. Once a GSP session is configured, one
+call walks a period range and does the boring part for you:
+
+```bash
+curl -s -X POST localhost:8787/api/v1/gstn/sync \
+  -H 'content-type: application/json' \
+  -d '{
+    "gstin": "27AAGCB7383J1Z8",
+    "from": "042026",
+    "to": "072026",
+    "returnTypes": ["GSTR1", "GSTR3B"]
+  }'
+```
+
+Each item reports `DOWNLOADED`, `EMPTY`, `UPLOADED` or `FAILED`. Documents are
+archived under `data/gstn/<gstin>/<TYPE>/<MMYYYY>.json`, and
+`GET /api/v1/gstn/archive?gstin=...` lists them. To upload the draft built in the
+workbench and verify it, add a single period and the document:
+
+```bash
+curl -s -X POST localhost:8787/api/v1/gstn/sync \
+  -H 'content-type: application/json' \
+  -d '{
+    "gstin": "27AAGCB7383J1Z8",
+    "from": "072026",
+    "to": "072026",
+    "returnTypes": ["GSTR1"],
+    "drafts": [{"returnType":"GSTR1","period":"072026","document":{"gstin":"27AAGCB7383J1Z8","fp":"072026","b2b":[]}}]
+  }'
+```
+
+The workbench exposes the same flow on the **Portal** tab. A sync copies what the
+provider returns; filing status and legal validity stay the provider/portal
+record.
+
+### Endpoint overrides
+
+Every GSP versions its paths, so the client accepts a JSON override instead of
+requiring a code change:
+
+```bash
+export GST_GSP_PATHS='{"token":"/oauth/token","sessions":"/taxpayer/sessions","sessionById":"/taxpayer/sessions/{id}","returnByPeriod":"/returns/{type}/{period}"}'
+```
+
+Authentication style still has to match the provider's contract. If it does not,
+add a provider adapter next to `src/providers/gstn.js`; do not put
+provider-specific branches into the tax engine.
+
+## Deploy on Vercel
+
+The whole API is one request handler, so `api/index.js` plus `vercel.json` runs it
+as a Node function and serves the workbench from the same origin.
+
+```bash
+npm i -g vercel          # or use the dashboard
+vercel                    # preview deployment
+vercel --prod             # production
+```
+
+Set these in **Project → Settings → Environment Variables**:
+
+| Variable | Purpose |
+| --- | --- |
+| `GST_GSP_BASE_URL`, `GST_GSP_CLIENT_ID`, `GST_GSP_CLIENT_SECRET` | licensed provider credentials |
+| `GST_GSP_PATHS` | optional endpoint templates |
+| `GST_API_TOKEN` | protects provider routes on a public deployment |
+| `GST_ARCHIVE_DIR` | writable mount for the archive; leave unset on Vercel |
+| `GST_ARCHIVE_DISABLE` | `1` to return documents inline without archiving |
+
+Two serverless facts matter:
+
+1. **Sessions do not persist between invocations.** Send `gstin` with download,
+   upload and sync requests; the handler opens a short session when needed.
+2. **The filesystem is read-only and ephemeral.** On Vercel the sync returns
+   documents inline and skips the disk archive. For a durable archive, mount a
+   writable volume or write to object storage from `src/storage/archive.js`.
+
+Git integration is the "realtime update" path: push to `main`, Vercel builds and
+deploys, and `.github/workflows/ci.yml` runs the suite on the same push. Provider
+IP allow-lists are common — if your GSP requires one, add Vercel's egress ranges
+or run the API on a host with a fixed IP instead.
 
 ## HSN / rate data
 

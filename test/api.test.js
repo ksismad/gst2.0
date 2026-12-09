@@ -186,3 +186,77 @@ test('API rejects semantically invalid invoices with 422', async (t) => {
   const body = await response.json();
   assert.equal(body.error.code, 'LINES_REQUIRED');
 });
+
+test('provider routes honour GST_API_TOKEN while public routes stay open', async (t) => {
+  const previous = process.env.GST_API_TOKEN;
+  process.env.GST_API_TOKEN = 'secret-token';
+  const app = await startServer({ port: 0 });
+  t.after(async () => {
+    await app.close();
+    if (previous === undefined) delete process.env.GST_API_TOKEN;
+    else process.env.GST_API_TOKEN = previous;
+  });
+
+  const locked = await fetch(`${app.url}/api/v1/gstn/archive?gstin=${SUPPLIER}`);
+  assert.equal(locked.status, 401);
+  assert.equal((await locked.json()).error.code, 'API_TOKEN_REQUIRED');
+
+  const unlocked = await fetch(`${app.url}/api/v1/gstn/archive?gstin=${SUPPLIER}`, {
+    headers: { 'x-api-token': 'secret-token' },
+  });
+  assert.equal(unlocked.status, 200);
+
+  const health = await fetch(`${app.url}/healthz`).then((response) => response.json());
+  assert.equal(health.providerRoutesProtected, true);
+});
+
+test('API syncs returns through the GSP mock and archives them', async (t) => {
+  const { startMockNic } = await import('../src/providers/mock/nic-mock.js');
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+
+  const mock = await startMockNic();
+  const archiveDir = await mkdtemp(join(tmpdir(), 'gst-api-archive-'));
+  const previous = { ...process.env };
+  Object.assign(process.env, {
+    GST_GSP_BASE_URL: mock.url,
+    GST_GSP_CLIENT_ID: 'test-client',
+    GST_GSP_CLIENT_SECRET: 'test-secret',
+    GST_ARCHIVE_DIR: archiveDir,
+  });
+  const app = await startServer({ port: 0 });
+  t.after(async () => {
+    await app.close();
+    await mock.close();
+    await rm(archiveDir, { recursive: true, force: true });
+    for (const key of ['GST_GSP_BASE_URL', 'GST_GSP_CLIENT_ID', 'GST_GSP_CLIENT_SECRET', 'GST_ARCHIVE_DIR']) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+
+  const sync = await fetch(`${app.url}/api/v1/gstn/sync`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      gstin: SUPPLIER,
+      from: '062026',
+      to: '072026',
+      returnTypes: ['GSTR1'],
+      drafts: [{ returnType: 'GSTR1', period: '072026', document: { gstin: SUPPLIER, fp: '072026', b2b: [] } }],
+    }),
+  });
+  assert.equal(sync.status, 200);
+  const result = await sync.json();
+  assert.equal(result.gstin, SUPPLIER);
+  assert.equal(result.summary.uploaded, 1);
+  assert.equal(result.summary.failed, 0);
+
+  const archived = await fetch(`${app.url}/api/v1/gstn/archive?gstin=${SUPPLIER}`).then((response) => response.json());
+  assert.ok(archived.count >= 1);
+  assert.equal(archived.items[0].returnType, 'GSTR1');
+
+  const document = await fetch(`${app.url}/api/v1/gstn/archive/GSTR1/072026?gstin=${SUPPLIER}`).then((response) => response.json());
+  assert.equal(document.document.fp, '072026');
+});

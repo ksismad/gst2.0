@@ -24,6 +24,7 @@
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",
     "start": "node src/server.js",
+    "vercel-build": "npm test",
     "mock:nic": "node src/providers/mock/nic-mock.js"
   },
   "keywords": [

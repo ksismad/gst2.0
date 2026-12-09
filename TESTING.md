@@ -10,7 +10,7 @@ cd /workspaces/gst-forge
 npm test
 ```
 
-Expected: `71` tests pass, `0` fail, under about 2 seconds.
+Expected: `83` tests pass, `0` fail, under about 3 seconds.
 
 | File | Proves |
 | --- | --- |
@@ -23,7 +23,9 @@ Expected: `71` tests pass, `0` fail, under about 2 seconds.
 | `test/party.test.js` | GSTIN-derived party facts, contact validation, client CSV import |
 | `test/csv.test.js` | quoted CSV, register grouping, missing headers/rates, round trip |
 | `test/reports.test.js` | totals, rate/HSN/party/type/month summaries, invalid input |
-| `test/api.test.js` | HTTP routes, UI assets, 422/501/404 behaviour, due dates, round trips |
+| `test/recon.test.js` | 2B normalisation, matched/missing/mismatch/duplicate rows, IMS plan |
+| `test/sync.test.js` | period range, bulk download, archive, draft upload + verify, path guards |
+| `test/api.test.js` | HTTP routes, UI assets, provider token gate, 422/501/404, sync, round trips |
 
 Run one file:
 
@@ -231,6 +233,20 @@ returns `RECEIVED` with an `ackNo`; the next download shows `FILED_DRAFT`;
 close returns `closed: true`. Without the `GST_GSP_*` variables every route
 returns `501 GSP_NOT_CONFIGURED`.
 
+Bulk sync the same mock across a range and inspect the archive:
+
+```bash
+curl -s -X POST localhost:8789/api/v1/gstn/sync \
+  -H 'content-type: application/json' \
+  -d '{"gstin":"27AAGCB7383J1Z8","from":"062026","to":"072026","returnTypes":["GSTR1"]}'
+curl -s 'localhost:8789/api/v1/gstn/archive?gstin=27AAGCB7383J1Z8'
+curl -s 'localhost:8789/api/v1/gstn/archive/GSTR1/072026?gstin=27AAGCB7383J1Z8'
+```
+
+Set `GST_ARCHIVE_DIR` to a temporary directory when you do not want files under
+`data/gstn`. Set `GST_API_TOKEN=...` and every provider route requires the same
+value in `x-api-token`; the workbench has a field for it on the Portal tab.
+
 ## 7. What this does not prove
 
 - Passing tests do not prove GSTN will accept a document on upload. The portal
@@ -238,8 +254,9 @@ returns `501 GSP_NOT_CONFIGURED`.
 - The mock is not NIC or a GSP. It proves the adapters' shape and local
   validation, not production handshake, cipher, path or authorisation behaviour.
 - HSN rates are a sample. Import current CBIC data before relying on them.
-- Nothing here tests filing, GSTR-9/9C, 2A/2B reconciliation, IMS or ISD,
-  because those are not implemented.
+- Nothing here tests actual filing, GSTR-9/9C or ISD, because those are not
+  implemented. 2B reconciliation and the IMS action *plan* are tested, but no
+  IMS API action is sent.
 - No test proves portal login by password or CAPTCHA, because that is not built.
   Real sync needs a licensed GSP/ASP contract.
 

@@ -297,6 +297,7 @@ INV/2026-27/0100,2026-07-10,B2B,27AAGCB7383J1Z8,29AAACR5055K1Z3,Example Buyer Tr
       <div class="card">
         <div class="form-grid">
           <label>GSTIN <input id="portal-gstin" value="27AAGCB7383J1Z8" spellcheck="false" autocomplete="off"></label>
+          <label>Access token <input id="portal-token" type="password" autocomplete="off" placeholder="only if the server sets GST_API_TOKEN"></label>
           <label>Return
             <select id="portal-return">
               <option>GSTR1</option><option>GSTR3B</option><option>GSTR2B</option>
@@ -315,6 +316,31 @@ INV/2026-27/0100,2026-07-10,B2B,27AAGCB7383J1Z8,29AAACR5055K1Z3,Example Buyer Tr
       </div>
       <div id="portal-summary" class="summary">No session.</div>
       <details class="card"><summary>Raw result</summary><pre id="portal-out"></pre></details>
+
+      <div class="card">
+        <div class="card-head"><h2>Automated sync</h2></div>
+        <p class="hint">Walk every period in the range through the open session, archive each document in <code>data/gstn</code>, and optionally upload the draft built in GSTR-1 / GSTR-3B, then re-download to verify it.</p>
+        <div class="form-grid">
+          <label>From (MMYYYY) <input id="sync-from" autocomplete="off"></label>
+          <label>To (MMYYYY) <input id="sync-to" autocomplete="off"></label>
+        </div>
+        <div class="checks" id="sync-types">
+          <label class="inline"><input type="checkbox" value="GSTR1" checked> GSTR-1</label>
+          <label class="inline"><input type="checkbox" value="GSTR3B" checked> GSTR-3B</label>
+          <label class="inline"><input type="checkbox" value="GSTR2B"> GSTR-2B</label>
+        </div>
+        <label class="inline"><input type="checkbox" id="sync-upload"> Also upload the built draft (single period only)</label>
+        <div class="row"><button class="primary" id="sync-run">Sync now</button></div>
+      </div>
+      <div id="sync-summary" class="summary">No sync yet.</div>
+      <div class="card">
+        <div class="table-wrap">
+          <table class="grid-table">
+            <thead><tr><th>Return</th><th>Period</th><th>Status</th><th>Ack / error</th></tr></thead>
+            <tbody id="sync-table"><tr><td colspan="4" class="empty">No sync yet.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
       <div class="card note">
         <strong>Provider configuration:</strong> set GST_GSP_BASE_URL, GST_GSP_CLIENT_ID and GST_GSP_CLIENT_SECRET.
         The taxpayer authorises the connection at the provider, which returns a scoped token. Without a provider the buttons return 501.
