@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the serverless entry loads
+        run: node -e "import('./api/index.js').then((m) => { if (typeof m.default !== 'function') process.exit(1) })"
+      - name: Run the test suite
+        run: npm test
