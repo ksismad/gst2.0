@@ -3,7 +3,6 @@
   "version": "0.1.0",
   "description": "Free, open GST toolkit for India: tax engine, GSTIN and client master, GSTR-1/GSTR-3B, CSV registers, reports, and NIC/GSP adapters.",
   "type": "module",
-  "main": "./src/index.js",
   "license": "MIT",
   "engines": {
     "node": "22.x"
