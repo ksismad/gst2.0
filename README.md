@@ -381,9 +381,13 @@ Two serverless facts matter:
    writable volume or write to object storage from `src/storage/archive.js`.
 
 Git integration is the "realtime update" path: push to `main`, Vercel builds and
-deploys, and `.github/workflows/ci.yml` runs the suite on the same push. Provider
-IP allow-lists are common — if your GSP requires one, add Vercel's egress ranges
-or run the API on a host with a fixed IP instead.
+deploys, and `npm test` runs as the `vercel-build` script so a failing push does
+not go live. To add GitHub Actions as a second check, grant the pushing account
+the `workflow` scope and commit a workflow that runs `npm test`; the OAuth app
+used for the current pushes cannot create workflow files.
+
+Provider IP allow-lists are common — if your GSP requires one, add Vercel's
+egress ranges or run the API on a host with a fixed IP instead.
 
 ## HSN / rate data
 
