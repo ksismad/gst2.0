@@ -193,48 +193,202 @@
     </section>
 
     <section id="view-clients" class="view">
-      <header class="page-head">
-        <h1>Clients</h1>
-        <p>Client master for this machine. GSTIN facts are checked offline; names and addresses come from you or an import.</p>
+      <header class="page-head cm-head">
+        <div>
+          <h1>Client master</h1>
+          <p>One record per GSTIN: registration profile, people, places, filing scheme, book value and compliance dates.</p>
+        </div>
+        <div class="row compact">
+          <button class="primary" id="cm-new">New client</button>
+          <button class="ghost" id="cm-import-toggle">Import CSV</button>
+        </div>
       </header>
-      <div class="card">
+
+      <div id="cm-stats" class="stats"></div>
+
+      <div class="card cm-upcoming-card">
+        <div class="card-head"><h2>Portfolio calendar</h2><span class="muted">filings due across the client book in the next 60 days</span></div>
+        <div id="cm-upcoming" class="cm-upcoming"><p class="empty">Add clients to see their filing calendar.</p></div>
+      </div>
+
+      <div class="card cm-toolbar">
+        <input id="cm-search" class="cm-search" placeholder="Search GSTIN, name, city, PAN or tag" autocomplete="off">
+        <select id="cm-status" aria-label="Filter by status">
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="provisional">Provisional</option>
+          <option value="suspended">Suspended</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <select id="cm-scheme" aria-label="Filter by scheme">
+          <option value="">All schemes</option>
+          <option value="regular">Regular</option>
+          <option value="composition">Composition</option>
+          <option value="isd">ISD</option>
+          <option value="non_resident">Non-resident</option>
+          <option value="oidar">OIDAR</option>
+          <option value="uin">UIN</option>
+          <option value="tds">TDS</option>
+          <option value="tcs">TCS</option>
+        </select>
+        <select id="cm-sort" aria-label="Sort clients">
+          <option value="name">Name A–Z</option>
+          <option value="due">Next due date</option>
+          <option value="turnover">Turnover</option>
+          <option value="score">Completeness</option>
+        </select>
+        <button class="ghost" id="cm-export-json">Export JSON</button>
+        <button class="ghost" id="cm-export-csv">Export CSV</button>
+      </div>
+
+      <div id="cm-import-panel" class="card hidden">
+        <div class="card-head"><h2>Import client master</h2><button class="ghost" id="cm-import-close">Close</button></div>
+        <p class="hint">Header must include <code>gstin</code>. Also read: legalName, tradeName, constitution, status, scheme, aggregateTurnover, registrationDate, address1, city, pincode, contactName, email, phone, tags. Existing GSTINs merge instead of duplicating.</p>
+        <textarea id="cm-csv" class="code small" spellcheck="false">gstin,legalName,tradeName,constitution,status,scheme,aggregateTurnover,registrationDate,address1,city,stateCode,pincode,contactName,email,phone,tags
+29AAACR5055K1Z3,Example Buyer Trading Pvt Ltd,Example Buyer,private_limited,active,regular,35000000,2021-04-01,5 Industrial Layout,Bengaluru,29,560001,Asha Rao,asha@example.test,+91 80 1234 5678,buyer|priority
+27AAGCB7383J1Z8,Example Components Pvt Ltd,Example Components,private_limited,active,regular,35000000,2021-04-01,12 MIDC Estate,Pune,27,411001,Ravi Shah,ravi@example.test,+91 20 1234 5678,supplier</textarea>
+        <div class="row"><button class="primary" id="cm-import">Import and merge</button></div>
+        <div id="cm-import-summary" class="summary">No import yet.</div>
+      </div>
+
+      <div class="cm-layout">
+        <aside class="card cm-list">
+          <div class="card-head"><h2>Clients <span id="cm-count" class="muted"></span></h2></div>
+          <div id="cm-list" class="cm-list-body">
+            <p class="empty">No clients yet. Add one or import a CSV.</p>
+          </div>
+        </aside>
+
+        <div class="cm-detail">
+          <div id="cm-empty" class="card note">
+            <strong>Select a client.</strong> The record shows the registration profile, the compliance calendar, the invoices kept for that GSTIN, the people and places you deal with, and the audit trail of edits.
+          </div>
+
+          <div id="cm-record" class="hidden">
+            <div class="card cm-record-head">
+              <div class="cm-record-title">
+                <div id="cm-name" class="cm-name">—</div>
+                <div id="cm-sub" class="cm-sub">—</div>
+                <div id="cm-badges" class="cm-badges"></div>
+              </div>
+              <div class="row compact">
+                <button class="ghost" id="cm-set-active">Set active</button>
+                <button class="ghost" id="cm-edit">Edit</button>
+                <button class="ghost danger" id="cm-delete">Delete</button>
+              </div>
+            </div>
+
+            <div class="cm-tabs" id="cm-tabs">
+              <button data-tab="profile" class="active">Profile</button>
+              <button data-tab="compliance">Compliance</button>
+              <button data-tab="records">Records</button>
+              <button data-tab="people">People &amp; places</button>
+              <button data-tab="notes">Notes &amp; activity</button>
+            </div>
+
+            <div id="cm-tab-profile" class="card cm-tab"></div>
+            <div id="cm-tab-compliance" class="card cm-tab hidden"></div>
+            <div id="cm-tab-records" class="card cm-tab hidden"></div>
+            <div id="cm-tab-people" class="card cm-tab hidden"></div>
+            <div id="cm-tab-notes" class="card cm-tab hidden"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="cm-editor" class="card hidden">
+        <div class="card-head">
+          <h2 id="cm-editor-title">New client</h2>
+          <button class="ghost" id="cm-editor-close">Close</button>
+        </div>
+        <p class="hint">GSTIN facts are checked offline. Legal name, address, turnover and contacts come from you or an import; nothing is guessed.</p>
+
+        <h3 class="cm-section">Registration</h3>
         <div class="form-grid">
-          <label>GSTIN <input id="cl-gstin" value="29AAACR5055K1Z3" spellcheck="false" autocomplete="off"></label>
-          <label>Legal name <input id="cl-legal" value="Example Buyer Trading Pvt Ltd" autocomplete="off"></label>
-          <label>Trade name <input id="cl-trade" autocomplete="off"></label>
-          <label>Address <input id="cl-address1" autocomplete="off"></label>
-          <label>City <input id="cl-location" autocomplete="off"></label>
-          <label>PIN <input id="cl-pincode" inputmode="numeric" autocomplete="off"></label>
-          <label>Email <input id="cl-email" type="email" autocomplete="off"></label>
-          <label>Phone <input id="cl-phone" autocomplete="off"></label>
+          <label>GSTIN <input id="ce-gstin" spellcheck="false" autocomplete="off" placeholder="27AAGCB7383J1Z8"></label>
+          <label>Legal name <input id="ce-legal" autocomplete="off"></label>
+          <label>Trade name <input id="ce-trade" autocomplete="off"></label>
+          <label>Constitution
+            <select id="ce-constitution">
+              <option value="proprietorship">Proprietorship</option>
+              <option value="partnership">Partnership</option>
+              <option value="llp">LLP</option>
+              <option value="private_limited">Private limited</option>
+              <option value="public_limited">Public limited</option>
+              <option value="huf">HUF</option>
+              <option value="trust">Trust</option>
+              <option value="society">Society</option>
+              <option value="government">Government</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <label>Status
+            <select id="ce-status"><option value="active">Active</option><option value="provisional">Provisional</option><option value="suspended">Suspended</option><option value="cancelled">Cancelled</option></select>
+          </label>
+          <label>Scheme
+            <select id="ce-scheme"><option value="regular">Regular</option><option value="composition">Composition</option><option value="isd">ISD</option><option value="non_resident">Non-resident</option><option value="oidar">OIDAR</option><option value="uin">UIN</option><option value="tds">TDS</option><option value="tcs">TCS</option></select>
+          </label>
+          <label>Filing frequency
+            <select id="ce-frequency"><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="annual">Annual</option></select>
+          </label>
+          <label>Aggregate turnover (₹) <input id="ce-turnover" inputmode="decimal" autocomplete="off"></label>
+          <label>Turnover FY <input id="ce-turnover-year" placeholder="2026-27" autocomplete="off"></label>
+          <label>Registration date <input type="date" id="ce-regdate"></label>
+          <label>Cancellation date <input type="date" id="ce-canceldate"></label>
+          <label>Tags <input id="ce-tags" placeholder="supplier, priority" autocomplete="off"></label>
         </div>
+        <div class="checks">
+          <label class="inline"><input type="checkbox" id="ce-qrmp"> QRMP</label>
+          <label class="inline"><input type="checkbox" id="ce-einvoice"> e-Invoice applicable</label>
+          <label class="inline"><input type="checkbox" id="ce-ewaybill"> e-Way bill applicable</label>
+        </div>
+
+        <h3 class="cm-section">Principal place of business</h3>
+        <div class="form-grid">
+          <label>Address line 1 <input id="ce-line1" autocomplete="off"></label>
+          <label>Address line 2 <input id="ce-line2" autocomplete="off"></label>
+          <label>City <input id="ce-city" autocomplete="off"></label>
+          <label>State code <input id="ce-state" list="state-list" inputmode="numeric" autocomplete="off" maxlength="2"></label>
+          <label>PIN <input id="ce-pincode" inputmode="numeric" autocomplete="off" maxlength="6"></label>
+        </div>
+
+        <h3 class="cm-section">Primary contact</h3>
+        <div class="form-grid">
+          <label>Name <input id="ce-contact-name" autocomplete="off"></label>
+          <label>Designation <input id="ce-contact-designation" autocomplete="off"></label>
+          <label>Email <input id="ce-contact-email" type="email" autocomplete="off"></label>
+          <label>Phone <input id="ce-contact-phone" autocomplete="off"></label>
+        </div>
+
+        <h3 class="cm-section">Bank account</h3>
+        <div class="form-grid">
+          <label>Bank <input id="ce-bank-name" autocomplete="off"></label>
+          <label>Account number <input id="ce-bank-account" autocomplete="off"></label>
+          <label>IFSC <input id="ce-bank-ifsc" autocomplete="off" maxlength="11"></label>
+          <label>Branch <input id="ce-bank-branch" autocomplete="off"></label>
+        </div>
+
+        <h3 class="cm-section">Authorised signatory</h3>
+        <div class="form-grid">
+          <label>Name <input id="ce-sign-name" autocomplete="off"></label>
+          <label>Designation <input id="ce-sign-designation" autocomplete="off"></label>
+          <label>PAN <input id="ce-sign-pan" autocomplete="off" maxlength="10"></label>
+          <label>DIN <input id="ce-sign-din" autocomplete="off" maxlength="8"></label>
+        </div>
+
+        <label class="cm-notes">Notes <textarea id="ce-notes" class="code small" spellcheck="false"></textarea></label>
         <div class="row">
-          <button class="primary" id="cl-add">Validate and save</button>
-          <button class="ghost" id="cl-clear">Clear form</button>
+          <button class="primary" id="cm-save">Validate and save</button>
+          <button class="ghost" id="cm-reset">Reset</button>
         </div>
+        <div id="cm-editor-summary" class="summary">No result yet.</div>
       </div>
-      <div id="cl-summary" class="summary">No client selected.</div>
-      <div class="card">
-        <div class="card-head"><h2>Saved clients</h2><button class="ghost" id="cl-export">Export JSON</button></div>
-        <div class="table-wrap">
-          <table class="grid-table">
-            <thead><tr><th>GSTIN</th><th>Name</th><th>State</th><th>City</th><th>Email</th><th></th></tr></thead>
-            <tbody id="cl-table"><tr><td colspan="6" class="empty">No clients saved yet.</td></tr></tbody>
-          </table>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-head"><h2>Import clients (CSV)</h2><button class="ghost" id="cl-import">Import</button></div>
-        <p class="hint">Header must include <code>gstin</code>. Also read: legalName, tradeName, address1, location, pincode, email, phone.</p>
-        <textarea id="cl-csv" class="code small" spellcheck="false">gstin,legalName,tradeName,address1,location,pincode,email,phone
-29AAACR5055K1Z3,Example Buyer Trading Pvt Ltd,Example Buyer,5 Industrial Layout,Bengaluru,560001,buyer@example.test,+91 80 1234 5678</textarea>
-        <div id="cl-import-summary" class="summary">No import yet.</div>
-      </div>
+
       <div class="card note">
         <strong>Why no automatic fetch?</strong> gst.gov.in protects search and login with a CAPTCHA. This tool does not bypass it.
-        You can paste a GSTIN and fill the profile, or import a CSV you already have. A licensed GSP API can sync it lawfully.
+        You can paste a GSTIN and fill the profile, or import a CSV you already have. A licensed GSP can sync registration and filing data lawfully.
       </div>
     </section>
+
 
     <section id="view-reports" class="view">
       <header class="page-head">

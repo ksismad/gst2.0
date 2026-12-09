@@ -20,6 +20,12 @@
 
   const todayIso = () => new Date().toISOString().slice(0, 10);
   const periodOf = (iso) => `${iso.slice(5, 7)}${iso.slice(0, 4)}`;
+  const formatDate = (iso) => {
+    if (!iso) return '—';
+    const date = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
+    if (Number.isNaN(date.getTime())) return String(iso);
+    return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  };
 
   function money(value) {
     const number = Number(value ?? 0);
@@ -115,7 +121,8 @@
 
     const cards = [
       ['Invoices', String(items.length), 'saved on this machine'],
-      ['Clients', String(loadParties().length), 'in the client master'],
+      ['Clients', String(loadClients().length), 'in the client master'],
+      ['Active client', activeClient() ? clientLabel(activeClient()) : 'None', activeClient()?.gstin ?? 'set one in Client master'],
       ['Taxable value', `₹${money(sum.taxable)}`, 'across saved invoices'],
       ['Tax', `₹${money(sum.tax)}`, 'CGST + SGST + IGST + cess'],
       ['Invoice value', `₹${money(sum.total)}`, 'including round-off'],
@@ -486,108 +493,966 @@
 
   // ------------------------------------------------------------------- clients
 
-  const PARTY_KEY = 'gstforge.parties.v1';
+  const CLIENTS_KEY = 'gstforge.clients.v2';
+  const LEGACY_PARTY_KEY = 'gstforge.parties.v1';
+  const ACTIVE_CLIENT_KEY = 'gstforge.activeClient.v1';
+  const FILINGS_KEY = 'gstforge.filings.v1';
+  const ACTIVITY_KEY = 'gstforge.activity.v1';
+  const CLIENT_TABS = ['profile', 'compliance', 'records', 'people', 'notes'];
 
-  function loadParties() {
+  let cmSelected = null;
+  let cmTab = 'profile';
+  let cmDueCache = { gstin: null, dates: [], at: 0 };
+  let cmActiveEditing = null;
+
+  function readJson(key, fallback) {
     try {
-      const parsed = JSON.parse(localStorage.getItem(PARTY_KEY) || '[]');
-      return Array.isArray(parsed) ? parsed : [];
+      const parsed = JSON.parse(localStorage.getItem(key) || 'null');
+      return parsed ?? fallback;
     } catch {
-      return [];
+      return fallback;
     }
   }
 
-  function storeParties(parties) {
-    localStorage.setItem(PARTY_KEY, JSON.stringify(parties));
+  function writeJson(key, value) {
+    localStorage.setItem(key, JSON.stringify(value));
   }
 
-  function renderParties() {
-    const parties = loadParties();
-    const body = $('cl-table');
-    if (parties.length === 0) {
-      body.innerHTML = '<tr><td colspan="6" class="empty">No clients saved yet.</td></tr>';
+  function loadClients() {
+    const stored = readJson(CLIENTS_KEY, null);
+    if (Array.isArray(stored)) return stored;
+    const legacy = readJson(LEGACY_PARTY_KEY, []);
+    if (!Array.isArray(legacy) || legacy.length === 0) return [];
+    const migrated = legacy.map((party) => ({
+      id: party.gstin,
+      gstin: party.gstin,
+      legalName: party.legalName ?? null,
+      tradeName: party.tradeName ?? null,
+      pan: party.pan ?? null,
+      constitution: 'other',
+      stateCode: party.stateCode ?? null,
+      stateName: party.stateName ?? null,
+      status: 'active',
+      registrationDate: null,
+      cancellationDate: null,
+      scheme: 'regular',
+      filingFrequency: 'monthly',
+      qrmp: false,
+      eInvoice: false,
+      eWayBill: true,
+      aggregateTurnover: null,
+      turnoverYear: null,
+      contacts:
+        party.email || party.phone
+          ? [{ name: null, designation: null, email: party.email ?? null, phone: party.phone ?? null, primary: true }]
+          : [],
+      addresses: party.address1
+        ? [
+            {
+              type: 'principal',
+              label: null,
+              line1: party.address1,
+              line2: party.address2 ?? null,
+              city: party.location ?? null,
+              stateCode: party.stateCode ?? null,
+              pincode: party.pincode ?? null,
+              country: 'IN',
+            },
+          ]
+        : [],
+      bankAccounts: [],
+      signatories: [],
+      tags: [],
+      notes: party.notes ?? null,
+      source: 'migrated',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }));
+    writeJson(CLIENTS_KEY, migrated);
+    return migrated;
+  }
+
+  function storeClients(clients) {
+    writeJson(CLIENTS_KEY, clients);
+  }
+
+  function loadFilings() {
+    const value = readJson(FILINGS_KEY, []);
+    return Array.isArray(value) ? value : [];
+  }
+
+  function storeFilings(filings) {
+    writeJson(FILINGS_KEY, filings);
+  }
+
+  function loadActivity() {
+    const value = readJson(ACTIVITY_KEY, []);
+    return Array.isArray(value) ? value : [];
+  }
+
+  function logActivity(gstin, type, message) {
+    if (!gstin) return;
+    const entries = loadActivity();
+    entries.unshift({ at: new Date().toISOString(), gstin, type, message });
+    writeJson(ACTIVITY_KEY, entries.slice(0, 500));
+  }
+
+  function activeClientId() {
+    return localStorage.getItem(ACTIVE_CLIENT_KEY) || null;
+  }
+
+  function setActiveClientId(gstin) {
+    if (gstin) localStorage.setItem(ACTIVE_CLIENT_KEY, gstin);
+    else localStorage.removeItem(ACTIVE_CLIENT_KEY);
+  }
+
+  function activeClient() {
+    const id = activeClientId();
+    return id ? loadClients().find((client) => client.gstin === id) ?? null : null;
+  }
+
+  function clientLabel(client) {
+    return client?.legalName || client?.tradeName || client?.gstin || 'Unnamed client';
+  }
+
+  function principalAddress(client) {
+    return (client?.addresses ?? []).find((address) => address.type === 'principal') ?? client?.addresses?.[0] ?? null;
+  }
+
+  function primaryContact(client) {
+    return (client?.contacts ?? []).find((contact) => contact.primary) ?? client?.contacts?.[0] ?? null;
+  }
+
+  function quickCompleteness(client) {
+    const checks = [
+      [15, Boolean(client.legalName)],
+      [10, Boolean(client.constitution)],
+      [10, Boolean(client.registrationDate)],
+      [15, Boolean(principalAddress(client)?.line1)],
+      [15, (client.contacts ?? []).some((contact) => contact.email || contact.phone)],
+      [10, client.aggregateTurnover !== null && client.aggregateTurnover !== undefined],
+      [10, (client.bankAccounts ?? []).length > 0],
+      [10, (client.signatories ?? []).length > 0],
+      [5, Boolean(client.scheme)],
+    ];
+    const score = checks.reduce((total, [weight, present]) => total + (present ? weight : 0), 0);
+    return Math.min(100, score);
+  }
+
+  function mergeLocalClient(existing, incoming) {
+    if (!existing) return incoming;
+    const merged = { ...existing, ...incoming };
+    if (existing.createdAt) merged.createdAt = existing.createdAt;
+    for (const key of ['contacts', 'addresses', 'bankAccounts', 'signatories', 'tags']) {
+      if ((!incoming[key] || incoming[key].length === 0) && (existing[key] ?? []).length > 0) merged[key] = existing[key];
+    }
+    return merged;
+  }
+
+  function clientStatusClass(status) {
+    if (status === 'active') return 'ok';
+    if (status === 'cancelled') return 'bad';
+    return 'warn';
+  }
+
+  function filteredClients() {
+    const search = $('cm-search').value.trim().toLowerCase();
+    const status = $('cm-status').value;
+    const scheme = $('cm-scheme').value;
+    const sort = $('cm-sort').value;
+    const clients = loadClients().filter((client) => {
+      if (status && (client.status ?? 'active') !== status) return false;
+      if (scheme && (client.scheme ?? 'regular') !== scheme) return false;
+      if (!search) return true;
+      const haystack = [
+        client.gstin,
+        client.legalName,
+        client.tradeName,
+        client.pan,
+        client.stateName,
+        ...(client.tags ?? []),
+        ...(client.addresses ?? []).map((address) => `${address.city ?? ''} ${address.pincode ?? ''}`),
+        ...(client.contacts ?? []).map((contact) => `${contact.name ?? ''} ${contact.email ?? ''}`),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(search);
+    });
+    const value = (client) => {
+      if (sort === 'turnover') return -(client.aggregateTurnover ?? 0);
+      if (sort === 'score') return quickCompleteness(client);
+      if (sort === 'due') return cmDueCache.gstin === client.gstin ? cmDueCache.dates[0]?.dueDate ?? '9999' : '9998';
+      return clientLabel(client).toLowerCase();
+    };
+    return clients.sort((a, b) => (value(a) < value(b) ? -1 : value(a) > value(b) ? 1 : 0));
+  }
+
+  function renderClientStats(clients) {
+    const invoices = loadWorkspace().map((item) => ({
+      ...(item.invoice ?? {}),
+      totals: item.computation?.totals ?? item.invoice?.totals ?? {},
+    }));
+    post('/api/v1/clients/dashboard', {
+      clients,
+      invoices,
+      filings: loadFilings(),
+      today: todayIso(),
+    }).then((result) => {
+      const data = result.data?.totals ? result.data : null;
+      const active = activeClient();
+      const upcoming = data?.upcoming?.[0] ?? null;
+      const cards = [
+        ['Clients', String(data?.totals?.clients ?? clients.length), `${data?.totals?.active ?? 0} active`],
+        ['Incomplete records', String(data?.totals?.incomplete ?? 0), 'missing profile facts'],
+        ['Book taxable value', `₹${money(data?.totals?.taxableValue)}`, 'saved invoices by GSTIN'],
+        ['Tax on book', `₹${money(data?.totals?.tax)}`, 'CGST + SGST + IGST + cess'],
+        [
+          'Next compliance date',
+          upcoming ? formatDate(upcoming.dueDate) : '—',
+          upcoming ? `${upcoming.kind} ${upcoming.period} · ${upcoming.name}` : 'nothing in the next 60 days',
+        ],
+        ['Active client', active ? clientLabel(active) : 'None', active ? active.gstin : 'select a client and set active'],
+      ];
+      $('cm-stats').innerHTML = cards
+        .map(([label, value, hint]) => `<div class="stat"><div class="label">${esc(label)}</div><div class="value cm-stat-value">${esc(value)}</div><div class="hint">${esc(hint)}</div></div>`)
+        .join('');
+
+      const due = data?.upcoming ?? [];
+      $('cm-upcoming').innerHTML =
+        due.length === 0
+          ? '<p class="empty">No filings due in the next 60 days.</p>'
+          : due
+              .slice(0, 10)
+              .map((entry) => {
+                const tone = entry.daysLeft < 0 ? 'bad' : entry.daysLeft <= 7 ? 'warn' : '';
+                return `<div class="cm-due-chip ${tone}">
+                  <div class="cm-due-date">${esc(formatDate(entry.dueDate))}</div>
+                  <div class="cm-due-name">${esc(entry.name)}</div>
+                  <div class="cm-due-meta">${esc(entry.kind)} ${esc(entry.period)} · ${entry.daysLeft < 0 ? `${-entry.daysLeft} days overdue` : `${entry.daysLeft} days left`}</div>
+                </div>`;
+              })
+              .join('');
+    });
+  }
+
+  function renderClientList(clients) {
+    const items = filteredClients();
+    const activeId = activeClientId();
+    $('cm-count').textContent = `${items.length} of ${clients.length}`;
+    const list = $('cm-list');
+    if (items.length === 0) {
+      list.innerHTML = `<p class="empty">${clients.length === 0 ? 'No clients yet. Add one or import a CSV.' : 'No client matches these filters.'}</p>`;
       return;
     }
-    body.innerHTML = parties
-      .map((party) => `<tr>
-        <td>${esc(party.gstin)}</td>
-        <td>${esc(party.legalName ?? party.tradeName ?? '—')}</td>
-        <td>${esc(party.stateName ?? '—')}</td>
-        <td>${esc(party.location ?? '—')}</td>
-        <td>${esc(party.email ?? '—')}</td>
-        <td class="actions">
-          <button class="ghost" data-party-edit="${esc(party.gstin)}">Edit</button>
-          <button class="ghost" data-party-delete="${esc(party.gstin)}">Delete</button>
-        </td>
-      </tr>`)
+    list.innerHTML = items
+      .map((client) => {
+        const address = principalAddress(client);
+        const score = quickCompleteness(client);
+        return `<button class="cm-item${client.gstin === cmSelected ? ' selected' : ''}${client.gstin === activeId ? ' is-active' : ''}" data-client="${esc(client.gstin)}">
+          <span class="cm-item-top">
+            <span class="cm-item-name">${esc(clientLabel(client))}</span>
+            <span class="pill ${clientStatusClass(client.status)}">${esc(client.status ?? 'active')}</span>
+          </span>
+          <span class="cm-item-meta">${esc(client.gstin)} · ${esc(client.stateName ?? client.stateCode ?? 'state unknown')}</span>
+          <span class="cm-item-meta">${esc(client.scheme ?? 'regular')} · ${esc(client.filingFrequency ?? 'monthly')}${client.qrmp ? ' · QRMP' : ''}${address?.city ? ` · ${esc(address.city)}` : ''}</span>
+          <span class="cm-item-foot">
+            <span class="cm-score" title="Profile completeness"><span style="width:${score}%"></span></span>
+            <span class="muted">${score}%</span>
+            ${client.gstin === activeId ? '<span class="pill ok">active</span>' : ''}
+          </span>
+        </button>`;
+      })
       .join('');
   }
 
-  function fillPartyForm(party) {
-    $('cl-gstin').value = party.gstin ?? '';
-    $('cl-legal').value = party.legalName ?? '';
-    $('cl-trade').value = party.tradeName ?? '';
-    $('cl-address1').value = party.address1 ?? '';
-    $('cl-location').value = party.location ?? '';
-    $('cl-pincode').value = party.pincode ?? '';
-    $('cl-email').value = party.email ?? '';
-    $('cl-phone').value = party.phone ?? '';
+  function cmField(label, value) {
+    return `<div class="cm-field"><div class="cm-field-label">${esc(label)}</div><div class="cm-field-value">${value || '<span class="muted">not recorded</span>'}</div></div>`;
   }
 
-  function partySummary(party, warnings = []) {
-    return [
-      '<span class="good">Saved</span>',
-      `${esc(party.legalName ?? party.tradeName ?? 'unnamed client')}`,
-      `${esc(party.gstin)}`,
-      `${esc(party.stateName ?? '—')} (${esc(party.stateCode ?? '—')})`,
-      `PAN ${esc(party.pan ?? '—')}`,
-      issues(warnings, 3, 'warn'),
-    ].join(' · ');
+  function cmMoney(value) {
+    return value === null || value === undefined ? null : `₹${money(value)}`;
   }
 
-  async function addParty() {
-    const body = {
-      gstin: $('cl-gstin').value.trim(),
-      legalName: $('cl-legal').value.trim(),
-      tradeName: $('cl-trade').value.trim(),
-      address1: $('cl-address1').value.trim(),
-      location: $('cl-location').value.trim(),
-      pincode: $('cl-pincode').value.trim(),
-      email: $('cl-email').value.trim(),
-      phone: $('cl-phone').value.trim(),
+  function renderProfileTab(client) {
+    const address = principalAddress(client);
+    const contact = primaryContact(client);
+    const score = quickCompleteness(client);
+    const missing = [];
+    if (!client.legalName) missing.push('Legal name');
+    if (!client.registrationDate) missing.push('Registration date');
+    if (!address?.line1) missing.push('Principal address');
+    if (!(client.contacts ?? []).some((entry) => entry.email || entry.phone)) missing.push('Contact email or phone');
+    if (client.aggregateTurnover === null || client.aggregateTurnover === undefined) missing.push('Aggregate turnover');
+    if ((client.bankAccounts ?? []).length === 0) missing.push('Bank account');
+    if ((client.signatories ?? []).length === 0) missing.push('Authorised signatory');
+    $('cm-tab-profile').innerHTML = `
+      <div class="cm-section-head"><h2>Registration profile</h2><span class="muted">source: ${esc(client.source ?? 'manual')} · updated ${esc(String(client.updatedAt ?? '').slice(0, 10) || '—')}</span></div>
+      <div class="cm-grid">
+        ${cmField('GSTIN', esc(client.gstin))}
+        ${cmField('PAN', esc(client.pan))}
+        ${cmField('Legal name', esc(client.legalName))}
+        ${cmField('Trade name', esc(client.tradeName))}
+        ${cmField('Constitution', esc(String(client.constitution ?? '').replace(/_/g, ' ')))}
+        ${cmField('Entity type', esc(client.entityType))}
+        ${cmField('State', client.stateName ? `${esc(client.stateName)} (${esc(client.stateCode)})` : esc(client.stateCode))}
+        ${cmField('Status', `<span class="pill ${clientStatusClass(client.status)}">${esc(client.status ?? 'active')}</span>`)}
+        ${cmField('Registration date', esc(client.registrationDate))}
+        ${cmField('Cancellation date', esc(client.cancellationDate))}
+      </div>
+
+      <h2 class="cm-mt">Filing profile</h2>
+      <div class="cm-grid">
+        ${cmField('Scheme', esc(client.scheme ?? 'regular'))}
+        ${cmField('Frequency', esc(client.filingFrequency ?? 'monthly'))}
+        ${cmField('QRMP', client.qrmp ? 'Yes' : 'No')}
+        ${cmField('e-Invoice', client.eInvoice ? 'Applicable' : 'Not marked')}
+        ${cmField('e-Way bill', client.eWayBill ? 'Applicable' : 'Not marked')}
+        ${cmField('Aggregate turnover', cmMoney(client.aggregateTurnover))}
+        ${cmField('Turnover year', esc(client.turnoverYear))}
+        ${cmField('Tags', (client.tags ?? []).map((tag) => `<span class="pill">${esc(tag)}</span>`).join(' ') || null)}
+      </div>
+
+      <h2 class="cm-mt">Principal place of business</h2>
+      ${address ? `<p class="cm-address">${esc([address.line1, address.line2, address.city, address.stateCode, address.pincode].filter(Boolean).join(', '))}</p>` : '<p class="empty">No principal address recorded.</p>'}
+
+      <h2 class="cm-mt">Record health</h2>
+      <div class="cm-health">
+        <div class="cm-score big"><span style="width:${score}%"></span></div>
+        <div><strong>${score}% complete</strong><div class="muted">${missing.length ? `Missing: ${esc(missing.join(', '))}` : 'All core fields are present.'}</div></div>
+      </div>
+      ${contact ? `<p class="muted cm-mt-small">Primary contact: ${esc(contact.name ?? 'unnamed')}${contact.email ? ` · ${esc(contact.email)}` : ''}${contact.phone ? ` · ${esc(contact.phone)}` : ''}</p>` : ''}`;
+  }
+
+  async function loadDueDates(client, force = false) {
+    if (!force && cmDueCache.gstin === client.gstin && Date.now() - cmDueCache.at < 60_000) return cmDueCache.dates;
+    const result = await post('/api/v1/clients/due-dates', { client, from: todayIso(), days: 150 });
+    const dates = Array.isArray(result.data?.dueDates) ? result.data.dueDates : [];
+    cmDueCache = { gstin: client.gstin, dates, at: Date.now() };
+    return dates;
+  }
+
+  function filingKey(gstin, type, period) {
+    return `${gstin}|${String(type).toUpperCase()}|${period}`;
+  }
+
+  function renderComplianceTab(client) {
+    const filings = loadFilings().filter((filing) => filing.gstin === client.gstin);
+    $('cm-tab-compliance').innerHTML = `
+      <div class="cm-section-head"><h2>Compliance calendar</h2><span class="muted">general statutory dates; confirm extensions</span></div>
+      <div id="cm-due-wrap" class="table-wrap"><p class="empty">Loading dates…</p></div>
+
+      <h2 class="cm-mt">Recorded filings</h2>
+      <div class="table-wrap">
+        <table class="grid-table">
+          <thead><tr><th>Return</th><th>Period</th><th>Status</th><th>ARN / ack</th><th>Tax paid</th><th>Filed on</th><th></th></tr></thead>
+          <tbody>
+            ${
+              filings.length === 0
+                ? '<tr><td colspan="7" class="empty">No filings recorded for this client.</td></tr>'
+                : filings
+                    .sort((a, b) => `${b.period}`.localeCompare(`${a.period}`))
+                    .map(
+                      (filing) => `<tr>
+                        <td>${esc(filing.returnType)}</td>
+                        <td>${esc(filing.period)}</td>
+                        <td><span class="pill ${filing.status === 'filed' ? 'ok' : filing.status === 'late' ? 'warn' : 'bad'}">${esc(filing.status ?? 'pending')}</span></td>
+                        <td>${esc(filing.arn || filing.ackNo || '—')}</td>
+                        <td>${filing.taxPaid === undefined ? '—' : `₹${money(filing.taxPaid)}`}</td>
+                        <td>${esc(filing.filedAt ?? '—')}</td>
+                        <td class="actions"><button class="ghost" data-remove-filing="${esc(filingKey(filing.gstin, filing.returnType, filing.period))}">Remove</button></td>
+                      </tr>`,
+                    )
+                    .join('')
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <h3 class="cm-mt">Add a filing record</h3>
+      <div class="form-grid compact-grid">
+        <label>Return
+          <select id="cf-type">
+            <option>GSTR1</option><option>GSTR3B</option><option>GSTR9</option><option>GSTR9C</option>
+            <option>GSTR4</option><option>GSTR6</option><option>GSTR7</option><option>GSTR8</option>
+            <option>CMP08</option><option>ITC04</option><option>GSTR1A</option>
+          </select>
+        </label>
+        <label>Period (MMYYYY or FY) <input id="cf-period" placeholder="012027" autocomplete="off"></label>
+        <label>Status
+          <select id="cf-status"><option value="filed">Filed</option><option value="pending">Pending</option><option value="late">Late</option><option value="not_applicable">Not applicable</option></select>
+        </label>
+        <label>ARN / ack <input id="cf-arn" autocomplete="off"></label>
+        <label>Tax paid (₹) <input id="cf-tax" inputmode="decimal" autocomplete="off"></label>
+        <label>Filed on <input type="date" id="cf-date"></label>
+      </div>
+      <div class="row"><button class="primary" id="cf-save">Record filing</button></div>
+    `;
+
+    loadDueDates(client).then((dates) => {
+      const wrap = $('cm-due-wrap');
+      if (!wrap) return;
+      if (dates.length === 0) {
+        wrap.innerHTML = '<p class="empty">No statutory dates in the next 150 days for this scheme.</p>';
+        return;
+      }
+      wrap.innerHTML = `<table class="grid-table">
+        <thead><tr><th>Return</th><th>Period</th><th>Due date</th><th>Days left</th><th>Recorded</th><th></th></tr></thead>
+        <tbody>
+          ${dates
+            .map((entry) => {
+              const recorded = filings.find((filing) => filingKey(filing.gstin, filing.returnType, filing.period) === filingKey(client.gstin, entry.kind, entry.period));
+              const days = Math.ceil((new Date(`${entry.dueDate}T00:00:00Z`) - new Date(`${todayIso()}T00:00:00Z`)) / 86_400_000);
+              return `<tr>
+                <td>${esc(entry.label ?? entry.kind)}</td>
+                <td>${esc(entry.period)}</td>
+                <td>${esc(entry.dueDate)}</td>
+                <td><span class="pill ${days < 0 ? 'bad' : days <= 7 ? 'warn' : ''}">${days < 0 ? `${-days} overdue` : `${days} days`}</span></td>
+                <td>${recorded ? `<span class="pill ${recorded.status === 'filed' ? 'ok' : 'warn'}">${esc(recorded.status)}</span>` : '<span class="muted">not recorded</span>'}</td>
+                <td class="actions"><button class="ghost" data-file-due="${esc(entry.kind)}|${esc(entry.period)}">Mark filed</button></td>
+              </tr>`;
+            })
+            .join('')}
+        </tbody>
+      </table>`;
+    });
+  }
+
+  function renderRecordsTab(client) {
+    const items = loadWorkspace().filter((item) => (item.invoice?.supplierGstin ?? '').toUpperCase() === client.gstin);
+    const totals = items.reduce(
+      (acc, item) => {
+        const value = item.computation?.totals ?? {};
+        acc.taxable += Number(value.taxableValue ?? 0);
+        acc.tax += Number(value.totalTax ?? 0);
+        acc.total += Number(value.grandTotal ?? 0);
+        return acc;
+      },
+      { taxable: 0, tax: 0, total: 0 },
+    );
+    $('cm-tab-records').innerHTML = `
+      <div class="cm-section-head"><h2>Books kept for this GSTIN</h2><button class="ghost" id="cm-record-new-invoice">New invoice for this client</button></div>
+      <div class="cm-grid">
+        ${cmField('Saved invoices', String(items.length))}
+        ${cmField('Taxable value', cmMoney(totals.taxable))}
+        ${cmField('Tax', cmMoney(totals.tax))}
+        ${cmField('Invoice value', cmMoney(totals.total))}
+      </div>
+      <h2 class="cm-mt">Invoices</h2>
+      <div class="table-wrap">
+        <table class="grid-table">
+          <thead><tr><th>Invoice</th><th>Date</th><th>Type</th><th>Taxable</th><th>Tax</th><th>Total</th><th></th></tr></thead>
+          <tbody>
+            ${
+              items.length === 0
+                ? '<tr><td colspan="7" class="empty">No invoices saved for this GSTIN.</td></tr>'
+                : items
+                    .map((item) => {
+                      const invoice = item.invoice ?? {};
+                      const value = item.computation?.totals ?? {};
+                      return `<tr>
+                        <td>${esc(invoice.invoiceNumber ?? item.id)}</td>
+                        <td>${esc(invoice.invoiceDate ?? '—')}</td>
+                        <td>${esc(invoice.invoiceType ?? '—')}</td>
+                        <td>${money(value.taxableValue)}</td>
+                        <td>${money(value.totalTax)}</td>
+                        <td>${money(value.grandTotal)}</td>
+                        <td class="actions"><button class="ghost" data-cm-load="${esc(item.id)}">Open</button></td>
+                      </tr>`;
+                    })
+                    .join('')
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="hint cm-mt">The client master keeps the profile; invoices remain in the workspace. Use the GSTIN filter to reconcile both.</p>`;
+  }
+
+  function renderPeopleTab(client) {
+    const addresses = client.addresses ?? [];
+    const contacts = client.contacts ?? [];
+    const banks = client.bankAccounts ?? [];
+    const signatories = client.signatories ?? [];
+    $('cm-tab-people').innerHTML = `
+      <div class="cm-section-head"><h2>Places of business</h2><span class="muted">${addresses.length} recorded</span></div>
+      ${
+        addresses.length === 0
+          ? '<p class="empty">No addresses recorded.</p>'
+          : `<div class="cm-grid">${addresses
+              .map((address) =>
+                cmField(
+                  `${address.type ?? 'address'}${address.label ? ` · ${address.label}` : ''}`,
+                  esc([address.line1, address.line2, address.city, address.stateCode, address.pincode].filter(Boolean).join(', ')),
+                ),
+              )
+              .join('')}</div>`
+      }
+
+      <h2 class="cm-mt">Contacts</h2>
+      <div class="table-wrap">
+        <table class="grid-table">
+          <thead><tr><th>Name</th><th>Designation</th><th>Email</th><th>Phone</th><th></th></tr></thead>
+          <tbody>
+            ${
+              contacts.length === 0
+                ? '<tr><td colspan="5" class="empty">No contacts recorded.</td></tr>'
+                : contacts
+                    .map(
+                      (contact) => `<tr>
+                        <td>${esc(contact.name ?? '—')}${contact.primary ? ' <span class="pill ok">primary</span>' : ''}</td>
+                        <td>${esc(contact.designation ?? '—')}</td>
+                        <td>${esc(contact.email ?? '—')}</td>
+                        <td>${esc(contact.phone ?? '—')}</td>
+                        <td class="actions">${contact.email ? `<a class="ghost link" href="mailto:${esc(contact.email)}">Email</a>` : ''}</td>
+                      </tr>`,
+                    )
+                    .join('')
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <h2 class="cm-mt">Bank accounts</h2>
+      <div class="table-wrap">
+        <table class="grid-table">
+          <thead><tr><th>Bank</th><th>Account</th><th>IFSC</th><th>Branch</th></tr></thead>
+          <tbody>
+            ${
+              banks.length === 0
+                ? '<tr><td colspan="4" class="empty">No bank account recorded.</td></tr>'
+                : banks
+                    .map(
+                      (bank) => `<tr>
+                        <td>${esc(bank.bankName ?? '—')}${bank.primary ? ' <span class="pill ok">primary</span>' : ''}</td>
+                        <td>${esc(bank.accountNumberMasked ?? bank.accountNumber ?? '—')}</td>
+                        <td>${esc(bank.ifsc ?? '—')}</td>
+                        <td>${esc(bank.branch ?? '—')}</td>
+                      </tr>`,
+                    )
+                    .join('')
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <h2 class="cm-mt">Authorised signatories</h2>
+      <div class="table-wrap">
+        <table class="grid-table">
+          <thead><tr><th>Name</th><th>Designation</th><th>PAN</th><th>DIN</th></tr></thead>
+          <tbody>
+            ${
+              signatories.length === 0
+                ? '<tr><td colspan="4" class="empty">No signatory recorded.</td></tr>'
+                : signatories
+                    .map(
+                      (signatory) => `<tr>
+                        <td>${esc(signatory.name ?? '—')}</td>
+                        <td>${esc(signatory.designation ?? '—')}</td>
+                        <td>${esc(signatory.pan ?? '—')}</td>
+                        <td>${esc(signatory.din ?? '—')}</td>
+                      </tr>`,
+                    )
+                    .join('')
+            }
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  function renderNotesTab(client) {
+    const activity = loadActivity().filter((entry) => entry.gstin === client.gstin).slice(0, 60);
+    $('cm-tab-notes').innerHTML = `
+      <div class="cm-section-head"><h2>Internal notes</h2><span class="muted">kept in this browser</span></div>
+      <p class="cm-notes-text">${client.notes ? esc(client.notes) : '<span class="muted">No notes recorded.</span>'}</p>
+
+      <h2 class="cm-mt">Activity</h2>
+      ${
+        activity.length === 0
+          ? '<p class="empty">No activity recorded yet.</p>'
+          : `<ol class="cm-timeline">${activity
+              .map(
+                (entry) => `<li>
+                  <span class="cm-time">${esc(String(entry.at).slice(0, 16).replace('T', ' '))}</span>
+                  <span class="cm-event">${esc(entry.message)}</span>
+                  <span class="pill">${esc(entry.type)}</span>
+                </li>`,
+              )
+              .join('')}</ol>`
+      }`;
+  }
+
+  function renderClientDetail() {
+    const clients = loadClients();
+    const client = clients.find((entry) => entry.gstin === cmSelected);
+    if (!client) {
+      $('cm-empty').classList.remove('hidden');
+      $('cm-record').classList.add('hidden');
+      return;
+    }
+    $('cm-empty').classList.add('hidden');
+    $('cm-record').classList.remove('hidden');
+    const address = principalAddress(client);
+    const activeId = activeClientId();
+    $('cm-name').textContent = clientLabel(client);
+    $('cm-sub').textContent = `${client.gstin} · ${client.stateName ?? client.stateCode ?? 'state unknown'}${address?.city ? ` · ${address.city}` : ''} · ${client.scheme ?? 'regular'}${client.qrmp ? ' / QRMP' : ''}`;
+    $('cm-badges').innerHTML = `
+      <span class="pill ${clientStatusClass(client.status)}">${esc(client.status ?? 'active')}</span>
+      <span class="pill">${esc(client.constitution ?? 'other')}</span>
+      <span class="pill">${esc(client.filingFrequency ?? 'monthly')}</span>
+      ${client.eInvoice ? '<span class="pill">e-invoice</span>' : ''}
+      ${client.eWayBill ? '<span class="pill">e-way bill</span>' : ''}
+      ${(client.tags ?? []).map((tag) => `<span class="pill">${esc(tag)}</span>`).join('')}
+      <span class="pill ${quickCompleteness(client) === 100 ? 'ok' : 'warn'}">${quickCompleteness(client)}% complete</span>`;
+    const setActive = $('cm-set-active');
+    setActive.textContent = client.gstin === activeId ? 'Active client' : 'Set active';
+    setActive.disabled = client.gstin === activeId;
+
+    for (const tab of CLIENT_TABS) {
+      const button = document.querySelector(`#cm-tabs button[data-tab="${tab}"]`);
+      const panel = $(`cm-tab-${tab}`);
+      if (button) button.classList.toggle('active', tab === cmTab);
+      if (panel) panel.classList.toggle('hidden', tab !== cmTab);
+    }
+    if (cmTab === 'profile') renderProfileTab(client);
+    if (cmTab === 'compliance') renderComplianceTab(client);
+    if (cmTab === 'records') renderRecordsTab(client);
+    if (cmTab === 'people') renderPeopleTab(client);
+    if (cmTab === 'notes') renderNotesTab(client);
+  }
+
+  function renderClients() {
+    const clients = loadClients();
+    if (!cmSelected || !clients.some((client) => client.gstin === cmSelected)) {
+      cmSelected = activeClientId() || clients[0]?.gstin || null;
+    }
+    renderClientStats(clients);
+    renderClientList(clients);
+    renderClientDetail();
+  }
+
+  function blankClientForm() {
+    cmActiveEditing = null;
+    $('cm-editor-title').textContent = 'New client';
+    for (const id of [
+      'ce-gstin', 'ce-legal', 'ce-trade', 'ce-turnover', 'ce-turnover-year', 'ce-regdate', 'ce-canceldate',
+      'ce-tags', 'ce-line1', 'ce-line2', 'ce-city', 'ce-state', 'ce-pincode',
+      'ce-contact-name', 'ce-contact-designation', 'ce-contact-email', 'ce-contact-phone',
+      'ce-bank-name', 'ce-bank-account', 'ce-bank-ifsc', 'ce-bank-branch',
+      'ce-sign-name', 'ce-sign-designation', 'ce-sign-pan', 'ce-sign-din', 'ce-notes',
+    ]) {
+      $(id).value = '';
+    }
+    $('ce-constitution').value = 'private_limited';
+    $('ce-status').value = 'active';
+    $('ce-scheme').value = 'regular';
+    $('ce-frequency').value = 'monthly';
+    $('ce-qrmp').checked = false;
+    $('ce-einvoice').checked = false;
+    $('ce-ewaybill').checked = true;
+    $('ce-gstin').disabled = false;
+  }
+
+  function fillClientEditor(client = {}) {
+    cmActiveEditing = client.gstin ?? null;
+    $('cm-editor-title').textContent = cmActiveEditing ? `Edit ${clientLabel(client)}` : 'New client';
+    const address = principalAddress(client) ?? {};
+    const contact = primaryContact(client) ?? {};
+    const bank = (client.bankAccounts ?? []).find((entry) => entry.primary) ?? client.bankAccounts?.[0] ?? {};
+    const signatory = client.signatories?.[0] ?? {};
+    $('ce-gstin').value = client.gstin ?? '';
+    $('ce-gstin').disabled = Boolean(cmActiveEditing);
+    $('ce-legal').value = client.legalName ?? '';
+    $('ce-trade').value = client.tradeName ?? '';
+    $('ce-constitution').value = client.constitution ?? 'other';
+    $('ce-status').value = client.status ?? 'active';
+    $('ce-scheme').value = client.scheme ?? 'regular';
+    $('ce-frequency').value = client.filingFrequency ?? 'monthly';
+    $('ce-turnover').value = client.aggregateTurnover ?? '';
+    $('ce-turnover-year').value = client.turnoverYear ?? '';
+    $('ce-regdate').value = client.registrationDate ?? '';
+    $('ce-canceldate').value = client.cancellationDate ?? '';
+    $('ce-tags').value = (client.tags ?? []).join(', ');
+    $('ce-qrmp').checked = Boolean(client.qrmp);
+    $('ce-einvoice').checked = Boolean(client.eInvoice);
+    $('ce-ewaybill').checked = Boolean(client.eWayBill);
+    $('ce-line1').value = address.line1 ?? '';
+    $('ce-line2').value = address.line2 ?? '';
+    $('ce-city').value = address.city ?? '';
+    $('ce-state').value = address.stateCode ?? client.stateCode ?? '';
+    $('ce-pincode').value = address.pincode ?? '';
+    $('ce-contact-name').value = contact.name ?? '';
+    $('ce-contact-designation').value = contact.designation ?? '';
+    $('ce-contact-email').value = contact.email ?? '';
+    $('ce-contact-phone').value = contact.phone ?? '';
+    $('ce-bank-name').value = bank.bankName ?? '';
+    $('ce-bank-account').value = bank.accountNumber ?? '';
+    $('ce-bank-ifsc').value = bank.ifsc ?? '';
+    $('ce-bank-branch').value = bank.branch ?? '';
+    $('ce-sign-name').value = signatory.name ?? '';
+    $('ce-sign-designation').value = signatory.designation ?? '';
+    $('ce-sign-pan').value = signatory.pan ?? '';
+    $('ce-sign-din').value = signatory.din ?? '';
+    $('ce-notes').value = client.notes ?? '';
+  }
+
+  function openClientEditor(client) {
+    if (client) fillClientEditor(client);
+    else blankClientForm();
+    $('cm-editor').classList.remove('hidden');
+    setSummary('cm-editor-summary', 'Fill the record and validate. GSTIN checks run offline.');
+    $('cm-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function closeClientEditor() {
+    $('cm-editor').classList.add('hidden');
+  }
+
+  function clientFromEditor() {
+    const existing = loadClients().find((client) => client.gstin === (cmActiveEditing ?? $('ce-gstin').value.trim().toUpperCase())) ?? {};
+    const gstin = ($('ce-gstin').value.trim() || cmActiveEditing || '').toUpperCase();
+    const address = {
+      type: 'principal',
+      line1: $('ce-line1').value.trim(),
+      line2: $('ce-line2').value.trim(),
+      city: $('ce-city').value.trim(),
+      stateCode: $('ce-state').value.trim(),
+      pincode: $('ce-pincode').value.trim(),
+      country: 'IN',
     };
-    const result = await post('/api/v1/parties/validate', body);
+    const contact = {
+      name: $('ce-contact-name').value.trim(),
+      designation: $('ce-contact-designation').value.trim(),
+      email: $('ce-contact-email').value.trim(),
+      phone: $('ce-contact-phone').value.trim(),
+      primary: true,
+    };
+    const bank = {
+      bankName: $('ce-bank-name').value.trim(),
+      accountNumber: $('ce-bank-account').value.trim(),
+      ifsc: $('ce-bank-ifsc').value.trim(),
+      branch: $('ce-bank-branch').value.trim(),
+      primary: true,
+    };
+    const signatory = {
+      name: $('ce-sign-name').value.trim(),
+      designation: $('ce-sign-designation').value.trim(),
+      pan: $('ce-sign-pan').value.trim(),
+      din: $('ce-sign-din').value.trim(),
+    };
+    const addresses = [address, ...(existing.addresses ?? []).filter((entry) => entry.type !== 'principal')].filter((entry) => entry.line1 || entry.city || entry.pincode);
+    const contacts = [contact, ...(existing.contacts ?? []).filter((entry) => !entry.primary)].filter((entry) => entry.name || entry.email || entry.phone);
+    const banks = [bank, ...(existing.bankAccounts ?? []).filter((entry) => !entry.primary)].filter((entry) => entry.bankName || entry.accountNumber || entry.ifsc);
+    const signatories = [signatory, ...(existing.signatories ?? []).slice(1)].filter((entry) => entry.name);
+    return {
+      gstin,
+      legalName: $('ce-legal').value.trim(),
+      tradeName: $('ce-trade').value.trim(),
+      constitution: $('ce-constitution').value,
+      status: $('ce-status').value,
+      scheme: $('ce-scheme').value,
+      filingFrequency: $('ce-frequency').value,
+      qrmp: $('ce-qrmp').checked,
+      eInvoice: $('ce-einvoice').checked,
+      eWayBill: $('ce-ewaybill').checked,
+      aggregateTurnover: $('ce-turnover').value.trim() === '' ? null : Number($('ce-turnover').value.replace(/[₹,\s]/g, '')),
+      turnoverYear: $('ce-turnover-year').value.trim(),
+      registrationDate: $('ce-regdate').value || null,
+      cancellationDate: $('ce-canceldate').value || null,
+      tags: $('ce-tags').value.split(',').map((tag) => tag.trim()).filter(Boolean),
+      notes: $('ce-notes').value.trim(),
+      addresses,
+      contacts,
+      bankAccounts: banks,
+      signatories,
+      source: existing.source ?? 'manual',
+      createdAt: existing.createdAt,
+    };
+  }
+
+  async function saveClient() {
+    const body = clientFromEditor();
+    const result = await post('/api/v1/clients/validate', body);
     const data = result.data;
     if (!result.ok || !data.valid) {
-      setSummary('cl-summary', errorBanner(data), 'bad');
+      setSummary('cm-editor-summary', errorBanner(data) || issues(data.errors), 'bad');
       return;
     }
-    const parties = loadParties().filter((party) => party.gstin !== data.party.gstin);
-    parties.unshift(data.party);
-    storeParties(parties);
-    renderParties();
+    const clients = loadClients();
+    const index = clients.findIndex((client) => client.gstin === data.client.gstin);
+    const saved = mergeLocalClient(index >= 0 ? clients[index] : null, data.client);
+    if (index >= 0) clients[index] = saved;
+    else clients.unshift(saved);
+    storeClients(clients);
+    cmSelected = saved.gstin;
+    if (!activeClientId()) setActiveClientId(saved.gstin);
+    logActivity(saved.gstin, index >= 0 ? 'client.updated' : 'client.created', index >= 0 ? 'Client record updated' : 'Client record created');
+    setSummary('cm-editor-summary', `<span class="good">Saved</span> · ${esc(clientLabel(saved))} · ${quickCompleteness(saved)}% complete${issues(data.warnings, 4, 'warn')}`);
+    closeClientEditor();
+    renderClients();
     renderOverview();
-    setSummary('cl-summary', partySummary(data.party, data.warnings), '');
   }
 
-  async function importParties() {
-    const result = await post('/api/v1/parties/import', { csv: $('cl-csv').value });
+  async function importClients() {
+    const result = await post('/api/v1/clients/import', { csv: $('cm-csv').value });
     const data = result.data;
     if (!result.ok) {
-      setSummary('cl-import-summary', errorBanner(data), 'bad');
+      setSummary('cm-import-summary', errorBanner(data), 'bad');
       return;
     }
-    const byGstin = new Map(loadParties().map((party) => [party.gstin, party]));
-    for (const party of data.parties ?? []) byGstin.set(party.gstin, party);
-    storeParties([...byGstin.values()]);
-    renderParties();
+    const byGstin = new Map(loadClients().map((client) => [client.gstin, client]));
+    for (const client of data.clients ?? []) {
+      byGstin.set(client.gstin, mergeLocalClient(byGstin.get(client.gstin), client));
+      logActivity(client.gstin, 'client.imported', 'Client imported from CSV');
+    }
+    storeClients([...byGstin.values()]);
+    cmSelected = data.clients?.[0]?.gstin ?? cmSelected;
+    renderClients();
     renderOverview();
-    const errorText = issues(data.errors, 6);
     setSummary(
-      'cl-import-summary',
-      `<span class="${data.errors?.length ? 'warn' : 'good'}">Imported ${data.count ?? 0} client(s)</span>${errorText}`,
+      'cm-import-summary',
+      `<span class="${data.errors?.length ? 'warn' : 'good'}">Imported ${data.count ?? 0} client(s)</span>${issues(data.errors, 6)}`,
       data.errors?.length ? 'bad' : '',
     );
+  }
+
+  async function exportClientsCsv() {
+    const clients = loadClients();
+    if (clients.length === 0) return;
+    const response = await fetch('/api/v1/clients/export', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ clients }),
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      setSummary('cm-import-summary', text.slice(0, 300), 'bad');
+      return;
+    }
+    downloadText('gst-clients.csv', text, 'text/csv');
+  }
+
+  function recordFilingFor(gstin, type, period, status = 'filed') {
+    const key = filingKey(gstin, type, period);
+    const filings = loadFilings();
+    const index = filings.findIndex((filing) => filingKey(filing.gstin, filing.returnType, filing.period) === key);
+    const record = {
+      gstin,
+      returnType: String(type).toUpperCase(),
+      period: String(period),
+      status,
+      arn: $('cf-arn')?.value.trim() ?? '',
+      ackNo: '',
+      taxPaid: $('cf-tax')?.value.trim() ? Number($('cf-tax').value.replace(/[₹,\s]/g, '')) : undefined,
+      filedAt: $('cf-date')?.value || (status === 'filed' ? todayIso() : null),
+    };
+    if (index >= 0) filings[index] = { ...filings[index], ...record };
+    else filings.unshift(record);
+    storeFilings(filings);
+    logActivity(gstin, 'filing.recorded', `${record.returnType} ${record.period} marked ${status}`);
+    cmDueCache = { gstin: null, dates: [], at: 0 };
+    renderClientDetail();
+  }
+
+  function bindClientEvents() {
+    $('cm-new').addEventListener('click', () => openClientEditor(null));
+    $('cm-editor-close').addEventListener('click', closeClientEditor);
+    $('cm-save').addEventListener('click', () => { saveClient(); });
+    $('cm-reset').addEventListener('click', () => { openClientEditor(cmActiveEditing ? loadClients().find((client) => client.gstin === cmActiveEditing) : null); });
+    $('cm-search').addEventListener('input', () => { renderClientList(loadClients()); });
+    $('cm-status').addEventListener('change', () => { renderClientList(loadClients()); });
+    $('cm-scheme').addEventListener('change', () => { renderClientList(loadClients()); });
+    $('cm-sort').addEventListener('change', () => { renderClientList(loadClients()); });
+    $('cm-export-json').addEventListener('click', () => download('gst-clients.json', loadClients()));
+    $('cm-export-csv').addEventListener('click', () => { exportClientsCsv(); });
+    $('cm-import-toggle').addEventListener('click', () => $('cm-import-panel').classList.toggle('hidden'));
+    $('cm-import-close').addEventListener('click', () => $('cm-import-panel').classList.add('hidden'));
+    $('cm-import').addEventListener('click', () => { importClients(); });
+
+    $('cm-list').addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-client]');
+      if (!button) return;
+      cmSelected = button.getAttribute('data-client');
+      cmTab = 'profile';
+      renderClients();
+    });
+
+    $('cm-tabs').addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-tab]');
+      if (!button) return;
+      cmTab = button.getAttribute('data-tab');
+      renderClientDetail();
+    });
+
+    $('cm-set-active').addEventListener('click', () => {
+      if (!cmSelected) return;
+      setActiveClientId(cmSelected);
+      logActivity(cmSelected, 'client.active', 'Set as the active client');
+      renderClients();
+      renderOverview();
+    });
+
+    $('cm-edit').addEventListener('click', () => {
+      const client = loadClients().find((entry) => entry.gstin === cmSelected);
+      if (client) openClientEditor(client);
+    });
+
+    $('cm-delete').addEventListener('click', () => {
+      if (!cmSelected) return;
+      const client = loadClients().find((entry) => entry.gstin === cmSelected);
+      if (!window.confirm(`Delete ${clientLabel(client)} from this client master? Filings and activity for this GSTIN are removed too.`)) return;
+      storeClients(loadClients().filter((entry) => entry.gstin !== cmSelected));
+      storeFilings(loadFilings().filter((filing) => filing.gstin !== cmSelected));
+      writeJson(ACTIVITY_KEY, loadActivity().filter((entry) => entry.gstin !== cmSelected));
+      if (activeClientId() === cmSelected) setActiveClientId(null);
+      cmSelected = null;
+      renderClients();
+      renderOverview();
+    });
+
+    $('cm-tab-records').addEventListener('click', (event) => {
+      const load = event.target.closest('button[data-cm-load]');
+      if (load) {
+        const item = loadWorkspace().find((entry) => String(entry.id) === load.getAttribute('data-cm-load'));
+        if (item?.invoice) {
+          fillInvoiceForm(item.invoice);
+          switchView('invoice');
+        }
+        return;
+      }
+      if (event.target.closest('#cm-record-new-invoice')) {
+        const client = loadClients().find((entry) => entry.gstin === cmSelected);
+        const invoice = exampleInvoice(todayIso());
+        invoice.supplierGstin = client?.gstin ?? invoice.supplierGstin;
+        fillInvoiceForm(invoice);
+        switchView('invoice');
+      }
+    });
+
+    $('cm-tab-compliance').addEventListener('click', (event) => {
+      const due = event.target.closest('button[data-file-due]');
+      if (due) {
+        const [type, period] = due.getAttribute('data-file-due').split('|');
+        recordFilingFor(cmSelected, type, period, 'filed');
+        return;
+      }
+      const remove = event.target.closest('button[data-remove-filing]');
+      if (remove) {
+        const key = remove.getAttribute('data-remove-filing');
+        storeFilings(loadFilings().filter((filing) => filingKey(filing.gstin, filing.returnType, filing.period) !== key));
+        logActivity(cmSelected, 'filing.removed', 'Filing record removed');
+        cmDueCache = { gstin: null, dates: [], at: 0 };
+        renderClientDetail();
+        return;
+      }
+      if (event.target.closest('#cf-save')) {
+        const type = $('cf-type').value;
+        const period = $('cf-period').value.trim();
+        if (!/^\d{6}$/.test(period) && !/^\d{4}-\d{2}$/.test(period)) {
+          setSummary('cm-editor-summary', 'Period must be MMYYYY for a monthly return or a financial year like 2025-26.', 'bad');
+          return;
+        }
+        recordFilingFor(cmSelected, type, period, $('cf-status').value);
+      }
+    });
   }
 
   // ------------------------------------------------------------------- reports
@@ -1062,34 +1927,6 @@
     $('gstin-run').addEventListener('click', () => { validateGstin(); });
     $('hsn-run').addEventListener('click', () => { lookupHsn(); });
 
-    $('cl-add').addEventListener('click', () => { addParty(); });
-    $('cl-clear').addEventListener('click', () => {
-      fillPartyForm({});
-      setSummary('cl-summary', 'Form cleared.');
-    });
-    $('cl-export').addEventListener('click', () => download('gst-forge-clients.json', loadParties()));
-    $('cl-import').addEventListener('click', () => { importParties(); });
-    $('cl-table').addEventListener('click', (event) => {
-      const button = event.target.closest('button');
-      if (!button) return;
-      const edit = button.getAttribute('data-party-edit');
-      const remove = button.getAttribute('data-party-delete');
-      const parties = loadParties();
-      if (edit) {
-        const party = parties.find((entry) => entry.gstin === edit);
-        if (party) {
-          fillPartyForm(party);
-          setSummary('cl-summary', `Editing ${esc(party.gstin)}. Press Validate and save.`);
-        }
-        return;
-      }
-      if (remove) {
-        storeParties(parties.filter((entry) => entry.gstin !== remove));
-        renderParties();
-        renderOverview();
-      }
-    });
-
     $('rp-use-saved').addEventListener('click', () => {
       $('rp-invoices').value = JSON.stringify(savedInvoices(), null, 2);
       setSummary('rp-summary', 'Saved invoices copied in. Press Build report.');
@@ -1106,7 +1943,7 @@
         version: 1,
         exportedAt: new Date().toISOString(),
         invoices: loadWorkspace(),
-        clients: loadParties(),
+        clients: loadClients(),
       });
     });
     $('data-export-csv').addEventListener('click', () => {
@@ -1172,7 +2009,8 @@
     $('rp-invoices').value = JSON.stringify(exampleInvoices(date), null, 2);
 
     renderOverview();
-    renderParties();
+    renderClients();
+    bindClientEvents();
     loadStates();
     checkHealth();
     switchView('overview');

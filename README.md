@@ -52,7 +52,7 @@ Mapped against the feature list on ClearTax's public GST product page.
 | E-way bill | ✅ | road payload builder + EWB client |
 | Reverse charge | ✅ | invoice flag, 3.1(a)/3.1(d) handling |
 | Multi-GSTIN operation | ✅ | stateless library; one call per GSTIN |
-| Client / party master | ✅ | GSTIN-validated clients, CSV import/export, browser storage |
+| Client / party master | ✅ | GSTIN-validated clients, profile/compliance fields, dashboard, CSV/JSON import/export, browser storage |
 | Sales register CSV import | ✅ | one row per line; rows grouped by invoice number |
 | Reports | ✅ | sales, rate-wise, HSN, party, type and month summaries |
 | Workbench / dashboard | ✅ | `/` serves the browser UI and workspace totals |
@@ -177,6 +177,13 @@ Credit notes use the same shape plus `noteNumber`, `noteDate` and
 | POST | `/api/v1/itc/setoff` | liability and credit heads |
 | POST | `/api/v1/parties/validate` | `{ "gstin": "...", "legalName": "..." }` |
 | POST | `/api/v1/parties/import` | `{ "csv": "gstin,legalName,..." }` |
+| GET | `/api/v1/clients/schema` | client enums and completeness fields |
+| POST | `/api/v1/clients/validate` | normalize and validate one client record |
+| POST | `/api/v1/clients/import` | import a client-master CSV |
+| POST | `/api/v1/clients/export` | render clients as CSV |
+| POST | `/api/v1/clients/dashboard` | portfolio KPIs, per-client book totals, due calendar |
+| POST | `/api/v1/clients/due-dates` | scheme-aware statutory dates for one client |
+| POST | `/api/v1/clients/completeness` | score one record and list missing fields |
 | POST | `/api/v1/import/invoices/csv` | `{ "csv": "invoiceNumber,..." }` |
 | POST | `/api/v1/reports/sales` | `{ "invoices": [...] }` |
 | GET | `/api/v1/gstn/session` | current GSP session |
@@ -246,14 +253,26 @@ payloads so the adapters can be exercised end to end, including encryption.
 
 ## Clients, registers and reports
 
-The client master is a local record, not a portal scrape. `buildParty()` checks
-the GSTIN, derives state and PAN, and keeps missing legal names explicit. Store
-clients in the browser workbench or import a CSV:
+The client master is a local record, not a portal scrape. A client is one GSTIN
+with its registration profile, constitution and filing scheme, contacts,
+places of business, bank accounts, authorised signatories and notes.
+`buildClient()` checks the GSTIN, derives state and PAN, and keeps missing
+facts explicit instead of guessing them. The workbench shows the client book as
+a dashboard: portfolio KPIs, a searchable master list, a profile/compliance/
+records/people/notes detail panel, completeness scoring, a portfolio filing
+calendar, and CSV/JSON import and export. Existing GSTINs merge instead of
+duplicating. Store clients in the browser workbench or import a CSV:
 
 ```csv
-gstin,legalName,tradeName,address1,location,pincode,email,phone
-29AAACR5055K1Z3,Example Buyer Trading Pvt Ltd,Example Buyer,5 Industrial Layout,Bengaluru,560001,buyer@example.test,+91 80 1234 5678
+gstin,legalName,tradeName,constitution,status,scheme,aggregateTurnover,registrationDate,address1,city,stateCode,pincode,contactName,email,phone,tags
+29AAACR5055K1Z3,Example Buyer Trading Pvt Ltd,Example Buyer,private_limited,active,regular,35000000,2021-04-01,5 Industrial Layout,Bengaluru,29,560001,Asha Rao,buyer@example.test,+91 80 1234 5678,buyer|priority
 ```
+
+Completeness is weighted across legal name, constitution, registration date,
+principal address, a reachable contact, turnover, bank account, signatory and
+scheme. Due dates follow the recorded scheme: monthly GSTR-1/3B, QRMP IFF and
+quarterly returns, CMP-08 and GSTR-4 for composition, and the annual return.
+They are general statutory dates, so confirm extensions on the portal.
 
 A sales register is one row per invoice line. Rows sharing an invoice number are
 grouped into one invoice:

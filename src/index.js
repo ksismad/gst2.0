@@ -31,6 +31,19 @@ export { HsnIndex, defaultHsnIndex, loadHsnFile, isStandardRate, RATE_SLABS, SAM
 export { determinePlaceOfSupply, classifySupply, splitFor } from './domain/place-of-supply.js';
 export { computeLine, computeInvoice, summariseByRate, GstValidationError } from './domain/tax-engine.js';
 export { buildParty, partiesFromRows } from './domain/party.js';
+export {
+  buildClient,
+  mergeClient,
+  clientsFromRows,
+  clientsToCsv,
+  clientCompleteness,
+  clientDueDates,
+  clientDashboard,
+  CLIENT_STATUSES,
+  CONSTITUTIONS,
+  SCHEMES,
+  FILING_FREQUENCIES,
+} from './domain/client-master.js';
 
 export {
   GST_SCHEMA_VERSION,

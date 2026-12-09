@@ -147,6 +147,78 @@ test('API exposes client master, register import and sales reports', async (t) =
   assert.equal(importedParties.count, 1);
   assert.equal(importedParties.parties[0].location, 'Bengaluru');
 
+  const schema = await fetch(`${app.url}/api/v1/clients/schema`).then((response) => response.json());
+  assert.ok(schema.statuses.includes('active'));
+  assert.ok(schema.schemes.includes('composition'));
+
+  const clientBody = {
+    gstin: BUYER,
+    legalName: 'Example Buyer Trading Pvt Ltd',
+    constitution: 'private_limited',
+    status: 'active',
+    scheme: 'regular',
+    registrationDate: '2021-04-01',
+    aggregateTurnover: 35_000_000,
+    addresses: [{ type: 'principal', line1: '5 Industrial Layout', city: 'Bengaluru', stateCode: '29', pincode: '560001' }],
+    contacts: [{ name: 'Asha Rao', email: 'buyer@example.test', primary: true }],
+    bankAccounts: [{ bankName: 'Example Bank', accountNumber: '123456789012', ifsc: 'EXAM0000123' }],
+    signatories: [{ name: 'Asha Rao' }],
+  };
+  const client = await fetch(`${app.url}/api/v1/clients/validate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(clientBody),
+  }).then((response) => response.json());
+  assert.equal(client.valid, true);
+  assert.equal(client.client.pan, 'AAACR5055K');
+  assert.equal(client.client.stateName, 'Karnataka');
+
+  const badClient = await fetch(`${app.url}/api/v1/clients/validate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...clientBody, gstin: '29AAACR5055K1Z4' }),
+  });
+  assert.equal(badClient.status, 422);
+
+  const importedClients = await fetch(`${app.url}/api/v1/clients/import`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ csv: `gstin,legalName,city,pincode,contactName,email\n${BUYER},Buyer Pvt Ltd,Bengaluru,560001,Asha Rao,buyer@example.test\n` }),
+  }).then((response) => response.json());
+  assert.equal(importedClients.count, 1);
+  assert.equal(importedClients.clients[0].addresses[0].city, 'Bengaluru');
+
+  const exported = await fetch(`${app.url}/api/v1/clients/export`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ clients: [client.client] }),
+  });
+  assert.equal(exported.status, 200);
+  assert.match(exported.headers.get('content-type'), /text\/csv/);
+  assert.match(await exported.text(), new RegExp(BUYER));
+
+  const dashboard = await fetch(`${app.url}/api/v1/clients/dashboard`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ clients: [client.client], invoices: [], today: '2026-12-09' }),
+  }).then((response) => response.json());
+  assert.equal(dashboard.totals.clients, 1);
+  assert.equal(dashboard.totals.active, 1);
+
+  const dueDates = await fetch(`${app.url}/api/v1/clients/due-dates`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ client: client.client, from: '2026-12-09', days: 60 }),
+  }).then((response) => response.json());
+  assert.ok(dueDates.dueDates.some((entry) => entry.kind === 'GSTR3B'));
+
+  const completeness = await fetch(`${app.url}/api/v1/clients/completeness`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ client: client.client }),
+  }).then((response) => response.json());
+  assert.equal(completeness.score, 100);
+
   const csv = `invoiceNumber,invoiceDate,invoiceType,supplierGstin,recipientGstin,placeOfSupply,description,hsn,uqc,quantity,unitPrice,rate
 INV-CSV-1,2026-07-10,B2B,${SUPPLIER},${BUYER},29,Widget,8471,NOS,2,500.00,18
 `;

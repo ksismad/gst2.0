@@ -18,6 +18,20 @@ import { buildGstr3b, computeLiability } from './documents/gstr3b.js';
 import { dueDate } from './documents/common.js';
 import { parseCsv, parseInvoiceCsv } from './documents/csv.js';
 import { partiesFromRows, buildParty } from './domain/party.js';
+import {
+  buildClient,
+  clientsFromRows,
+  clientsToCsv,
+  clientDashboard,
+  clientDueDates,
+  clientCompleteness,
+  CLIENT_STATUSES,
+  CONSTITUTIONS,
+  SCHEMES,
+  FILING_FREQUENCIES,
+  ADDRESS_TYPES,
+  COMPLETENESS_FIELDS,
+} from './domain/client-master.js';
 import { salesReport } from './documents/reports.js';
 import { reconcile2b, planIms } from './documents/recon.js';
 import { syncReturns } from './documents/sync.js';
@@ -71,6 +85,18 @@ function send(response, status, body) {
 
 function fail(response, status, code, message, details) {
   send(response, status, { error: { code, message, ...(details === undefined ? {} : { details }) } });
+}
+
+function sendText(response, status, text, type, filename) {
+  response.writeHead(status, {
+    'content-type': type,
+    'content-length': Buffer.byteLength(text),
+    ...(filename ? { 'content-disposition': `attachment; filename="${filename}"` } : {}),
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': 'content-type',
+    'access-control-allow-methods': 'GET,POST,OPTIONS',
+  });
+  response.end(text);
 }
 
 async function readBody(request) {
@@ -256,7 +282,8 @@ async function handle(request, response) {
         einvoice: 'IRP client and e-invoice 1.1 payload builder',
         ewaybill: 'EWB client and road payload builder',
         hsn: 'longest-prefix lookup with importable dataset',
-        clientMaster: 'GSTIN-validated client records, CSV import and export',
+        clientMaster:
+          'GSTIN-validated client records with constitution, scheme, contacts, addresses, banks, signatories, completeness scoring, compliance due dates, dashboard aggregation and CSV import/export',
         registerImport: 'sales-register CSV to computed invoices',
         reports: 'sales, rate-wise, HSN, party, type and month summaries',
         gstr2bReconciliation: '2B vs purchase books matching with tolerance, duplicate detection and IMS plan',
@@ -318,6 +345,54 @@ async function handle(request, response) {
     if (typeof body.csv !== 'string') return fail(response, 400, 'CSV_REQUIRED', 'body.csv must be a CSV string');
     const parsed = partiesFromRows(parseCsv(body.csv));
     return send(response, 200, { ...parsed, count: parsed.parties.length });
+  }
+
+  if (method === 'GET' && path === '/api/v1/clients/schema') {
+    return send(response, 200, {
+      statuses: CLIENT_STATUSES,
+      constitutions: CONSTITUTIONS,
+      schemes: SCHEMES,
+      filingFrequencies: FILING_FREQUENCIES,
+      addressTypes: ADDRESS_TYPES,
+      completenessFields: COMPLETENESS_FIELDS,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/v1/clients/validate') {
+    const body = await readBody(request);
+    const result = buildClient(body.client ?? body);
+    return send(response, result.valid ? 200 : 422, result);
+  }
+
+  if (method === 'POST' && path === '/api/v1/clients/import') {
+    const body = await readBody(request);
+    if (typeof body.csv !== 'string') return fail(response, 400, 'CSV_REQUIRED', 'body.csv must be a CSV string');
+    const parsed = clientsFromRows(parseCsv(body.csv));
+    return send(response, 200, { ...parsed, count: parsed.clients.length });
+  }
+
+  if (method === 'POST' && path === '/api/v1/clients/export') {
+    const body = await readBody(request);
+    const clients = Array.isArray(body.clients) ? body.clients : [];
+    if (clients.length === 0) return fail(response, 400, 'CLIENTS_REQUIRED', 'body.clients must be a non-empty array');
+    return sendText(response, 200, clientsToCsv(clients), 'text/csv; charset=utf-8', 'gst-clients.csv');
+  }
+
+  if (method === 'POST' && path === '/api/v1/clients/dashboard') {
+    const body = await readBody(request);
+    if (!Array.isArray(body.clients)) return fail(response, 400, 'CLIENTS_REQUIRED', 'body.clients must be an array');
+    return send(response, 200, clientDashboard(body));
+  }
+
+  if (method === 'POST' && path === '/api/v1/clients/due-dates') {
+    const body = await readBody(request);
+    const client = body.client ?? body;
+    return send(response, 200, { client: client.gstin ?? null, dueDates: clientDueDates(client, body) });
+  }
+
+  if (method === 'POST' && path === '/api/v1/clients/completeness') {
+    const body = await readBody(request);
+    return send(response, 200, clientCompleteness(body.client ?? body));
   }
 
   if (method === 'POST' && path === '/api/v1/import/invoices/csv') {
@@ -565,6 +640,13 @@ async function handle(request, response) {
         'POST /api/v1/itc/setoff',
         'POST /api/v1/parties/validate',
         'POST /api/v1/parties/import',
+        'GET /api/v1/clients/schema',
+        'POST /api/v1/clients/validate',
+        'POST /api/v1/clients/import',
+        'POST /api/v1/clients/export',
+        'POST /api/v1/clients/dashboard',
+        'POST /api/v1/clients/due-dates',
+        'POST /api/v1/clients/completeness',
         'POST /api/v1/import/invoices/csv',
         'POST /api/v1/reports/sales',
         'POST /api/v1/recon/2b',
