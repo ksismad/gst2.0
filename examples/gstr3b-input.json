@@ -1,0 +1,53 @@
+{
+  "gstin": "27AAGCB7383J1Z8",
+  "retPeriod": "072026",
+  "invoices": [
+    {
+      "invoiceNumber": "INV/2026-27/0001",
+      "invoiceDate": "2026-07-10",
+      "invoiceType": "B2B",
+      "supplierGstin": "27AAGCB7383J1Z8",
+      "recipientGstin": "29AAACR5055K1Z3",
+      "recipientName": "Example Buyer Trading Pvt Ltd",
+      "placeOfSupply": "29",
+      "lines": [
+        {
+          "description": "Industrial widget, model W-100",
+          "hsn": "8471",
+          "uqc": "NOS",
+          "quantity": 2,
+          "unitPrice": "500.00",
+          "rate": 18
+        }
+      ]
+    },
+    {
+      "invoiceNumber": "INV/2026-27/0002",
+      "invoiceDate": "2026-07-18",
+      "invoiceType": "B2C",
+      "supplierGstin": "27AAGCB7383J1Z8",
+      "placeOfSupply": "27",
+      "lines": [
+        {
+          "description": "Cotton t-shirts, retail sale",
+          "hsn": "6109",
+          "uqc": "NOS",
+          "quantity": 10,
+          "unitPrice": "100.00",
+          "rate": 5
+        }
+      ]
+    }
+  ],
+  "itc": {
+    "available": {
+      "igst": "100.00",
+      "cgst": "25.00",
+      "sgst": "25.00"
+    }
+  },
+  "inwardReverseCharge": {
+    "taxableValue": "500.00",
+    "igst": "90.00"
+  }
+}

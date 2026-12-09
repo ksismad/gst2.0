@@ -1,0 +1,41 @@
+{
+  "invoice": {
+    "invoiceNumber": "INV/2026-27/0001",
+    "invoiceDate": "2026-07-10",
+    "invoiceType": "B2B",
+    "supplierGstin": "27AAGCB7383J1Z8",
+    "recipientGstin": "29AAACR5055K1Z3",
+    "recipientName": "Example Buyer Trading Pvt Ltd",
+    "placeOfSupply": "29",
+    "lines": [
+      {
+        "description": "Industrial widget, model W-100",
+        "hsn": "8471",
+        "uqc": "NOS",
+        "quantity": 2,
+        "unitPrice": "500.00",
+        "rate": 18
+      }
+    ]
+  },
+  "seller": {
+    "gstin": "27AAGCB7383J1Z8",
+    "legalName": "Example Seller Manufacturing Pvt Ltd",
+    "tradeName": "Example Works",
+    "address1": "Plot 12, MIDC Industrial Area",
+    "address2": "Near Example Junction",
+    "location": "Pune",
+    "pincode": "411001",
+    "stateCode": "27",
+    "phone": "9000000001",
+    "email": "billing@example-seller.test"
+  },
+  "buyer": {
+    "gstin": "29AAACR5055K1Z3",
+    "legalName": "Example Buyer Trading Pvt Ltd",
+    "address1": "5 Industrial Layout",
+    "location": "Bengaluru",
+    "pincode": "560001",
+    "stateCode": "29"
+  }
+}

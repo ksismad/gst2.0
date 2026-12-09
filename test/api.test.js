@@ -1,0 +1,188 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer } from '../src/server.js';
+import { generateGstin } from '../src/domain/gstin.js';
+
+const SUPPLIER = generateGstin('27', 'AAGCB7383J');
+const BUYER = generateGstin('29', 'AAACR5055K');
+
+const rawInvoice = {
+  invoiceNumber: 'INV-API-1',
+  invoiceDate: '2026-07-10',
+  invoiceType: 'B2B',
+  supplierGstin: SUPPLIER,
+  recipientGstin: BUYER,
+  recipientName: 'Buyer',
+  placeOfSupply: '29',
+  lines: [{ description: 'Widget', hsn: '8471', quantity: 1, unitPrice: '1000.00', rate: 18 }],
+};
+
+test('HTTP API serves health, validation, computation and documents', async (t) => {
+  const app = await startServer({ port: 0 });
+  t.after(() => app.close());
+
+  const ui = await fetch(`${app.url}/`);
+  assert.match(ui.headers.get('content-type') ?? '', /text\/html/);
+  assert.match(await ui.text(), /gst-forge workbench/);
+
+  const styles = await fetch(`${app.url}/ui/styles.css`);
+  assert.equal(styles.status, 200);
+  assert.match(styles.headers.get('content-type') ?? '', /text\/css/);
+
+  const script = await fetch(`${app.url}/ui/app.js`);
+  assert.equal(script.status, 200);
+  assert.match(script.headers.get('content-type') ?? '', /javascript/);
+
+  const health = await fetch(`${app.url}/healthz`).then((response) => response.json());
+  assert.equal(health.status, 'ok');
+
+  const gstin = await fetch(`${app.url}/api/v1/gstin/validate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ gstin: SUPPLIER }),
+  }).then((response) => response.json());
+  assert.equal(gstin.valid, true);
+  assert.equal(gstin.stateName, 'Maharashtra');
+
+  const hsnResponse = await fetch(`${app.url}/api/v1/hsn/8471`);
+  assert.equal(hsnResponse.status, 200);
+  const hsn = await hsnResponse.json();
+  assert.equal(hsn.entry.rate, 18);
+
+  const computed = await fetch(`${app.url}/api/v1/tax/compute`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ invoice: rawInvoice }),
+  }).then((response) => response.json());
+  assert.equal(computed.totals.grandTotalPaise, '118000');
+
+  const gstr1Response = await fetch(`${app.url}/api/v1/gstr1/build`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ gstin: SUPPLIER, fp: '072026', invoices: [rawInvoice] }),
+  });
+  assert.equal(gstr1Response.status, 200);
+  const gstr1 = await gstr1Response.json();
+  assert.equal(gstr1.valid, true);
+  assert.equal(gstr1.document.b2b[0].inv[0].itms[0].itm_det.iamt, 180);
+
+  const gstr3bResponse = await fetch(`${app.url}/api/v1/gstr3b/build`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      gstin: SUPPLIER,
+      retPeriod: '072026',
+      invoices: [rawInvoice],
+      itc: { available: { igst: 100 } },
+    }),
+  });
+  const gstr3b = await gstr3bResponse.json();
+  assert.equal(gstr3b.valid, true);
+  assert.equal(gstr3b.document.sup_details.osup_det.txval, 1000);
+  assert.equal(gstr3b.setOff.cashPayable.igst, 80);
+
+  const setOff = await fetch(`${app.url}/api/v1/itc/setoff`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ liability: { igst: 100 }, credit: { igst: 40 } }),
+  }).then((response) => response.json());
+  assert.equal(setOff.cashPayable.igst, 60);
+
+  const notConfigured = await fetch(`${app.url}/api/v1/einvoice/irn`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ invoice: rawInvoice }),
+  });
+  assert.equal(notConfigured.status, 501);
+  const error = await notConfigured.json();
+  assert.equal(error.error.code, 'IRP_NOT_CONFIGURED');
+
+  const features = await fetch(`${app.url}/api/v1/features`).then((response) => response.json());
+  assert.ok(features.implemented.gstr3b);
+  assert.ok(features.notImplemented.gstr9c);
+
+  const due = await fetch(`${app.url}/api/v1/due-dates?kind=GSTR3B&fp=072026&turnover=1000000`).then((response) => response.json());
+  assert.equal(due.dueDate, '2026-08-20');
+
+  const qrmp = await fetch(`${app.url}/api/v1/due-dates?kind=GSTR1&fp=062026&qrmp=1`).then((response) => response.json());
+  assert.equal(qrmp.dueDate, '2026-07-13');
+
+  const cmp = await fetch(`${app.url}/api/v1/due-dates?kind=CMP08&fp=062026`).then((response) => response.json());
+  assert.equal(cmp.dueDate, '2026-07-18');
+
+  const missing = await fetch(`${app.url}/api/v1/nope`);
+  assert.equal(missing.status, 404);
+
+  const badJson = await fetch(`${app.url}/api/v1/gstin/validate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{oops',
+  });
+  assert.equal(badJson.status, 400);
+});
+
+test('API exposes client master, register import and sales reports', async (t) => {
+  const app = await startServer({ port: 0 });
+  t.after(() => app.close());
+
+  const party = await fetch(`${app.url}/api/v1/parties/validate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      gstin: BUYER,
+      legalName: 'Example Buyer Trading Pvt Ltd',
+      pincode: '560001',
+      email: 'buyer@example.test',
+    }),
+  }).then((response) => response.json());
+  assert.equal(party.valid, true);
+  assert.equal(party.party.stateName, 'Karnataka');
+  assert.equal(party.party.pan, 'AAACR5055K');
+
+  const importedParties = await fetch(`${app.url}/api/v1/parties/import`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ csv: `gstin,legalName,location\n${BUYER},Buyer Pvt Ltd,Bengaluru\n` }),
+  }).then((response) => response.json());
+  assert.equal(importedParties.count, 1);
+  assert.equal(importedParties.parties[0].location, 'Bengaluru');
+
+  const csv = `invoiceNumber,invoiceDate,invoiceType,supplierGstin,recipientGstin,placeOfSupply,description,hsn,uqc,quantity,unitPrice,rate
+INV-CSV-1,2026-07-10,B2B,${SUPPLIER},${BUYER},29,Widget,8471,NOS,2,500.00,18
+`;
+  const register = await fetch(`${app.url}/api/v1/import/invoices/csv`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ csv }),
+  }).then((response) => response.json());
+  assert.equal(register.count, 1);
+  assert.equal(register.errors.length, 0);
+  assert.equal(register.invoices[0].computed.totals.igst, 180);
+
+  const report = await fetch(`${app.url}/api/v1/reports/sales`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ invoices: register.invoices.map((entry) => entry.invoice) }),
+  }).then((response) => response.json());
+  assert.equal(report.invoiceCount, 1);
+  assert.equal(report.totals.taxableValue, 1000);
+  assert.equal(report.byHsn[0].hsn, '8471');
+
+  const gsp = await fetch(`${app.url}/api/v1/gstn/session`);
+  assert.equal(gsp.status, 501);
+  const gspError = await gsp.json();
+  assert.equal(gspError.error.code, 'GSP_NOT_CONFIGURED');
+});
+
+test('API rejects semantically invalid invoices with 422', async (t) => {
+  const app = await startServer({ port: 0 });
+  t.after(() => app.close());
+  const response = await fetch(`${app.url}/api/v1/tax/compute`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ invoice: { invoiceType: 'B2C', lines: [] } }),
+  });
+  assert.equal(response.status, 422);
+  const body = await response.json();
+  assert.equal(body.error.code, 'LINES_REQUIRED');
+});

@@ -1,0 +1,277 @@
+# gst-forge
+
+A free, local GST toolkit for India. Zero dependencies, Node 20+, MIT licensed.
+
+It computes GST exactly, validates GSTINs, builds GSTR-1 and GSTR-3B JSON,
+calculates the GSTR-3B ITC set-off, and talks to the NIC e-invoice and e-way
+bill APIs using **your own** credentials.
+
+It does not file returns. You generate the JSON and upload it on
+[gst.gov.in](https://www.gst.gov.in), which is free for every taxpayer.
+
+---
+
+## What this is not
+
+- **Not affiliated with ClearTax.** No ClearTax code, endpoints, private data
+  or scraped responses are used. Nothing here was extracted from their app.
+- **Not a clone of a paid service.** Feature coverage below was mapped from
+  ClearTax's *public* product page and help content plus public GST law and
+  NIC's published schemas.
+- **Not a filing intermediary.** No GSTN/GSP account, no reselling of access,
+  no bypassing anyone's paywall.
+- **Not tax advice.** Validate output before filing. Rates and due dates change
+  by notification.
+
+The reason is simple: GST computation is statutory, and the government APIs
+are free. A free tool is buildable from public sources. Reproducing a vendor's
+private API surface is not.
+
+---
+
+## Feature coverage
+
+Mapped against the feature list on ClearTax's public GST product page.
+
+| Capability | Status here | Notes |
+| --- | --- | --- |
+| GSTIN validation | ✅ | state code, PAN structure, base-36 check digit, structured errors |
+| GSTIN generation | ✅ | checksum-valid values for tests and sandboxes |
+| HSN/SAC + rate lookup | ✅ | longest-prefix lookup; import current CBIC data |
+| Invoice tax computation | ✅ | intra/inter split, cess, discounts, tax-inclusive prices, s.170 round-off |
+| Place of supply | ⚠️ | common goods/services rules with the legal basis returned; not every notification |
+| GSTR-1 | ⚠️ | b2b, b2cl, b2cs, exp, cdnr, cdnur, nil, hsn, doc_issue |
+| GSTR-3B | ✅ | 3.1(a)-(e), 4A/4B/4C, 5, plus set-off |
+| ITC set-off (Table 4) | ✅ | s.49 / rule 88A ordering, CGST↔SGST blocked |
+| E-invoice / IRN | ✅ | schema 1.1 payload builder + IRP client; local validation |
+| E-way bill | ✅ | road payload builder + EWB client |
+| Reverse charge | ✅ | invoice flag, 3.1(a)/3.1(d) handling |
+| Multi-GSTIN operation | ✅ | stateless library; one call per GSTIN |
+| GSTR-2A/2B reconciliation | ❌ | not built |
+| IMS actions | ❌ | not built |
+| GSTR-9 / 9C | ❌ | not built |
+| GSTR-4 / 6 / 7 / 8 | ❌ | not built |
+| Reports and dashboards | ❌ | JSON in, JSON out |
+| Uploading / filing | ❌ | upload on the portal |
+| GL/ERP streaming | ❌ | not built |
+
+Everything listed as ✅ is covered by the test suite.
+
+---
+
+## Quick start
+
+No install step, no dependencies:
+
+```bash
+cd gst-forge
+
+# Validate a GSTIN
+node src/cli.js gstin 27AAGCB7383J1Z8
+
+# Compute an invoice (prints exact paise facts and rupee totals)
+node src/cli.js compute examples/invoice-b2b.json
+
+# Build GSTR-1 JSON (--raw prints only the uploadable document)
+node src/cli.js gstr1 examples/gstr1-input.json --raw > /tmp/gstr1.json
+
+# Build GSTR-3B JSON plus the ITC set-off
+node src/cli.js gstr3b examples/gstr3b-input.json
+
+# Start the local HTTP API
+node src/cli.js serve
+```
+
+Run the tests:
+
+```bash
+npm test
+```
+
+See [TESTING.md](TESTING.md) for CLI, API, mock IRP and e-way bill checks,
+including negative cases and what the tests do not prove.
+
+All amounts are integer paise internally (`BigInt`), so `19.99 × 18%` never
+drifts. Documents expose rupee numbers with two decimals.
+
+---
+
+## Invoice input model
+
+Any command that needs invoices accepts this shape. `computeInvoice()` returns
+the same object with `lines[]`, `totals`, `placeOfSupply` and paise facts added.
+
+```json
+{
+  "invoiceNumber": "INV/2026-27/0001",
+  "invoiceDate": "2026-07-10",
+  "invoiceType": "B2B",
+  "supplierGstin": "27AAGCB7383J1Z8",
+  "recipientGstin": "29AAACR5055K1Z3",
+  "recipientName": "Example Buyer Trading Pvt Ltd",
+  "placeOfSupply": "29",
+  "reverseCharge": false,
+  "lines": [
+    {
+      "description": "Industrial widget",
+      "hsn": "8471",
+      "uqc": "NOS",
+      "quantity": 2,
+      "unitPrice": "500.00",
+      "discount": "0",
+      "discountType": "amount",
+      "rate": 18,
+      "cessRate": 0
+    }
+  ]
+}
+```
+
+- `invoiceType`: `B2B`, `B2C`, `EXPORT_WP`, `EXPORT_WOP`, `NIL`, `NONGST`.
+- `placeOfSupply` accepts a GST state code (`"29"`), name or alias. If omitted,
+  it is derived from the facts; if it cannot be derived the call fails instead
+  of guessing.
+- `quantity` allows three decimals; money allows two.
+- `taxIncluded: true` backs the taxable value out of an inclusive price.
+- There is no client-chosen "tax" field. Tax is always derived from rate and
+  taxable value.
+- Paise facts are `BigInt`. In your own code, call `jsonSafe(value)` before
+  `JSON.stringify`; the CLI and HTTP API already do this.
+
+Credit notes use the same shape plus `noteNumber`, `noteDate` and
+`recipientGstin`, passed in `creditNotes` to `buildGstr1`.
+
+---
+
+## HTTP API
+
+`node src/cli.js serve` binds `127.0.0.1:8787` by default.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/healthz` | liveness and provider configuration |
+| GET | `/api/v1/features` | implemented / not implemented matrix |
+| GET | `/api/v1/states` | GST state codes |
+| GET | `/api/v1/hsn/:code` | HSN/SAC lookup |
+| POST | `/api/v1/gstin/validate` | `{ "gstin": "..." }` |
+| POST | `/api/v1/gstin/generate` | `{ "stateCode": "27", "pan": "AAGCB7383J" }` |
+| POST | `/api/v1/tax/compute` | `{ "invoice": { ... } }` |
+| POST | `/api/v1/gstr1/build` | `{ "gstin": "...", "fp": "072026", "invoices": [...] }` |
+| POST | `/api/v1/gstr1/validate` | `{ "document": { ... } }` |
+| POST | `/api/v1/gstr3b/build` | invoices, ITC, inward RCM |
+| POST | `/api/v1/itc/setoff` | liability and credit heads |
+| POST | `/api/v1/einvoice/irn` | generate IRN through configured IRP |
+| POST | `/api/v1/einvoice/cancel` | cancel an IRN |
+| GET | `/api/v1/einvoice/:irn` | fetch IRN details |
+| POST | `/api/v1/ewaybill` | generate an e-way bill |
+| GET | `/api/v1/due-dates?kind=GSTR3B&fp=072026` | general-scheme due date |
+
+Example:
+
+```bash
+curl -s localhost:8787/api/v1/gstin/validate \
+  -H 'content-type: application/json' \
+  -d '{"gstin":"27AAGCB7383J1Z8"}'
+```
+
+Errors are `{ "error": { "code", "message", "details?" } }`. Semantic failures
+return `422`; missing provider configuration returns `501` with remediation.
+
+---
+
+## E-invoice and e-way bill
+
+Both adapters need credentials that belong to the taxpayer. Get them from the
+NIC sandbox first, then production after onboarding.
+
+```bash
+export GST_IRP_BASE_URL=https://einv-apisandbox.nic.in
+export GST_IRP_CLIENT_ID=...
+export GST_IRP_CLIENT_SECRET=...
+export GST_IRP_USERNAME=...
+export GST_IRP_PASSWORD=...
+export GST_IRP_APP_KEY=...          # exactly 32 bytes
+export GST_IRP_ENCRYPTION=1         # optional
+
+export GST_EWB_BASE_URL=https://ewb.gst.gov.in
+export GST_EWB_USERNAME=...
+export GST_EWB_PASSWORD=...
+export GST_EWB_APP_KEY=...
+```
+
+Credentials are read from the environment per process and are never written
+to disk.
+
+The e-invoice **payload builder** follows the published schema 1.1 and is
+safe to validate offline. The **transport encryption** is a documented
+`aes-256-gcm-v1` envelope implemented in `src/providers/crypto.js`; NIC
+versions its handshake and cipher per rollout, so confirm the current spec and
+put the right envelope in place before pointing at production. Base URL and
+paths are configuration for exactly this reason.
+
+Test the whole flow without NIC access:
+
+```bash
+node src/cli.js mock-nic --port 4100
+```
+
+The mock is a test double, not NIC. It shares field names and validates
+payloads so the adapters can be exercised end to end, including encryption.
+
+---
+
+## HSN / rate data
+
+`src/data/hsn-sample.json` is a **small sample** so the tool runs offline. It
+is not authoritative and will go stale. Import current CBIC data before filing:
+
+```js
+import { loadHsnFile } from './src/index.js';
+const index = loadHsnFile('./rates.csv');
+```
+
+CSV columns: `hsn,description,rate,cessRate,unit`. Use JSON for descriptions
+containing commas. Lookup matches the longest code prefix (2/4/6/8 digits).
+
+---
+
+## What is enforced
+
+- GSTIN structure, state code and check digit.
+- Place-of-supply consistency: intra-state cannot carry IGST; inter-state
+  cannot carry CGST/SGST.
+- B2CL threshold of ₹2,50,000 for inter-state B2C.
+- Tax arithmetic within ₹1 per item, and invoice totals including round-off.
+- Duplicate invoice numbers, missing HSN above ₹5 crore turnover, dates outside
+  the return period.
+- E-invoice: seller/buyer GSTINs, 4/6/8-digit HSN, 1,000-item limit, PoS, totals.
+- E-way bill: vehicle and distance for road, PIN codes, transporter GSTIN, HSN.
+- ITC: reversal cannot exceed available credit; CGST credit never offsets SGST.
+
+## Known limits
+
+- GSTR-1 does not emit `at`, `txp`, `ecom` or `imp` sections yet.
+- GSTR-9, 9C, 2A/2B reconciliation, IMS, ISD and dashboards are not built.
+- Place of supply covers the common rules, not every special notification;
+  the returned `basis` tells you which rule fired and `confident: false` means
+  facts were missing.
+- Due dates are the general monthly/QRMP scheme, not extension notifications.
+- No filing, no GSTN login, no credential storage, no telemetry.
+- The HTTP API has no authentication because it is loopback-only. If you expose
+  it beyond localhost, put your own auth and TLS in front of it.
+
+---
+
+## Design notes
+
+- `src/domain/` owns tax facts: money, GSTIN, rates, place of supply, engine.
+- `src/documents/` owns return shapes and validation.
+- `src/providers/` owns NIC transport, crypto and the mock.
+- `src/server.js` and `src/cli.js` are thin adapters over the same functions.
+
+Parse boundary facts once, keep identity separate from display, and fail with a
+code rather than a guess.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

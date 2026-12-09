@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gst-forge workbench</title>
+<link rel="stylesheet" href="/ui/styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">gst<span>·</span>forge</div>
+    <p class="tagline">GST workbench</p>
+    <nav id="nav">
+      <button data-view="overview" class="active">Overview</button>
+      <button data-view="invoice">Invoices</button>
+      <button data-view="gstr1">GSTR-1</button>
+      <button data-view="gstr3b">GSTR-3B</button>
+      <button data-view="itc">ITC set-off</button>
+      <button data-view="clients">Clients</button>
+      <button data-view="reports">Reports</button>
+      <button data-view="data">Import / export</button>
+      <button data-view="portal">Portal</button>
+      <button data-view="gstin">GSTIN</button>
+      <button data-view="hsn">HSN / SAC</button>
+    </nav>
+    <div class="sidebar-foot">
+      <span id="status" class="pill">connecting…</span>
+      <p>Runs on this machine. No account, no vendor upload, no telemetry.</p>
+    </div>
+  </aside>
+
+  <main class="main">
+    <section id="view-overview" class="view active">
+      <header class="page-head">
+        <h1>Overview</h1>
+        <p>Everything you compute stays in this browser's storage.</p>
+      </header>
+      <div id="ov-stats" class="stats"></div>
+      <div class="card">
+        <div class="card-head"><h2>Workspace invoices</h2><button class="ghost" id="ov-example">Add example</button></div>
+        <div class="table-wrap">
+          <table class="grid-table">
+            <thead><tr><th>Invoice</th><th>Date</th><th>Type</th><th>Taxable</th><th>Tax</th><th>Total</th><th></th></tr></thead>
+            <tbody id="ov-table"><tr><td colspan="7" class="empty">No invoices saved yet. Open Invoices, compute one, then save it.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card note">
+        <strong>What this does not do:</strong> it does not log in to gst.gov.in, download 2B, or file returns.
+        You generate the JSON and upload it on the free portal. The mock NIC is a test double.
+      </div>
+    </section>
+
+    <section id="view-invoice" class="view">
+      <header class="page-head">
+        <h1>Invoice</h1>
+        <p>Tax is derived from rate and taxable value. Compute, then save to the workspace.</p>
+      </header>
+      <div class="card">
+        <div class="form-grid">
+          <label>Invoice number <input id="inv-number" value="INV/2026-27/0001" autocomplete="off"></label>
+          <label>Invoice date <input type="date" id="inv-date"></label>
+          <label>Type
+            <select id="inv-type">
+              <option value="B2B">B2B</option>
+              <option value="B2C">B2C</option>
+              <option value="EXPORT_WP">Export with payment</option>
+              <option value="EXPORT_WOP">Export without payment</option>
+              <option value="NIL">Nil / exempt</option>
+            </select>
+          </label>
+          <label>Supplier GSTIN <input id="inv-supplier" value="27AAGCB7383J1Z8" autocomplete="off"></label>
+          <label>Recipient GSTIN <input id="inv-recipient" value="29AAACR5055K1Z3" autocomplete="off"></label>
+          <label>Recipient name <input id="inv-recipient-name" value="Example Buyer Trading Pvt Ltd" autocomplete="off"></label>
+          <label>Place of supply <input id="inv-pos" value="29" list="state-list" autocomplete="off"></label>
+          <label class="check"><input type="checkbox" id="inv-rcm"> Reverse charge</label>
+        </div>
+        <datalist id="state-list"></datalist>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Line items</h2><button class="ghost" id="line-add">Add line</button></div>
+        <div class="table-wrap">
+          <table class="lines">
+            <thead><tr><th>Description</th><th>HSN</th><th>UQC</th><th>Qty</th><th>Unit price</th><th>GST %</th><th>Discount</th><th>Cess %</th><th></th></tr></thead>
+            <tbody id="line-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="row">
+        <button class="primary" id="inv-compute">Compute</button>
+        <button class="ghost" id="inv-save">Save to workspace</button>
+        <button class="ghost" id="inv-example">Load example</button>
+        <button class="ghost" id="inv-clear">Clear lines</button>
+      </div>
+      <div id="inv-summary" class="summary">No result yet.</div>
+      <details class="card"><summary>Raw result</summary><pre id="inv-out"></pre></details>
+    </section>
+
+    <section id="view-gstr1" class="view">
+      <header class="page-head">
+        <h1>GSTR-1</h1>
+        <p>Build the uploadable document from saved invoices or pasted JSON.</p>
+      </header>
+      <div class="card">
+        <div class="form-grid">
+          <label>GSTIN <input id="g1-gstin" value="27AAGCB7383J1Z8" autocomplete="off"></label>
+          <label>Period (MMYYYY) <input id="g1-fp" autocomplete="off"></label>
+          <label>Turnover above ₹5 crore
+            <select id="g1-turnover"><option value="">No</option><option value="1">Yes</option></select>
+          </label>
+        </div>
+        <div class="card-head"><h2>Invoices (JSON array)</h2><button class="ghost" id="g1-use-saved">Use saved</button></div>
+        <textarea id="g1-invoices" class="code" spellcheck="false">[]</textarea>
+        <div class="row">
+          <button class="primary" id="g1-build">Build</button>
+          <button class="ghost" id="g1-download" disabled>Download document</button>
+        </div>
+      </div>
+      <div id="g1-summary" class="summary">No result yet.</div>
+      <details class="card"><summary>Raw result</summary><pre id="g1-out"></pre></details>
+    </section>
+
+    <section id="view-gstr3b" class="view">
+      <header class="page-head">
+        <h1>GSTR-3B</h1>
+        <p>Derives 3.1 from invoices, applies ITC and inward RCM, then computes the set-off.</p>
+      </header>
+      <div class="card">
+        <div class="form-grid">
+          <label>GSTIN <input id="b3-gstin" value="27AAGCB7383J1Z8" autocomplete="off"></label>
+          <label>Return period (MMYYYY) <input id="b3-period" autocomplete="off"></label>
+        </div>
+        <div class="card-head"><h2>Outward invoices (JSON array)</h2><button class="ghost" id="b3-use-saved">Use saved</button></div>
+        <textarea id="b3-invoices" class="code small" spellcheck="false">[]</textarea>
+        <div class="card-head"><h2>ITC available</h2></div>
+        <textarea id="b3-itc" class="code small" spellcheck="false">{"available":{"igst":"0","cgst":"0","sgst":"0","cess":"0"},"reversed":{"igst":"0","cgst":"0","sgst":"0","cess":"0"}}</textarea>
+        <div class="row">
+          <button class="primary" id="b3-build">Build</button>
+          <button class="ghost" id="b3-download" disabled>Download document</button>
+        </div>
+      </div>
+      <div id="b3-summary" class="summary">No result yet.</div>
+      <details class="card"><summary>Raw result</summary><pre id="b3-out"></pre></details>
+    </section>
+
+    <section id="view-itc" class="view">
+      <header class="page-head">
+        <h1>ITC set-off</h1>
+        <p>IGST credit against IGST, then CGST, then SGST. CGST credit never offsets SGST.</p>
+      </header>
+      <div class="card">
+        <textarea id="itc-body" class="code" spellcheck="false">{
+  "liability": { "igst": "100.00", "cgst": "50.00", "sgst": "50.00", "cess": "10.00" },
+  "credit": { "igst": "120.00", "cgst": "30.00", "sgst": "30.00", "cess": "0" }
+}</textarea>
+        <div class="row"><button class="primary" id="itc-run">Set off</button></div>
+      </div>
+      <div id="itc-summary" class="summary">No result yet.</div>
+      <details class="card"><summary>Raw result</summary><pre id="itc-out"></pre></details>
+    </section>
+
+    <section id="view-gstin" class="view">
+      <header class="page-head">
+        <h1>GSTIN</h1>
+        <p>Length, state code, PAN structure and the base-36 check digit.</p>
+      </header>
+      <div class="card">
+        <div class="row">
+          <input id="gstin-input" class="wide" value="27AAGCB7383J1Z8" spellcheck="false" autocomplete="off">
+          <button class="primary" id="gstin-run">Validate</button>
+        </div>
+      </div>
+      <div id="gstin-summary" class="summary">No result yet.</div>
+      <details class="card"><summary>Raw result</summary><pre id="gstin-out"></pre></details>
+    </section>
+
+    <section id="view-hsn" class="view">
+      <header class="page-head">
+        <h1>HSN / SAC</h1>
+        <p>Longest-prefix lookup. The bundled dataset is a sample; import current CBIC data before filing.</p>
+      </header>
+      <div class="card">
+        <div class="row">
+          <input id="hsn-input" class="wide" value="8471" spellcheck="false" autocomplete="off">
+          <button class="primary" id="hsn-run">Look up</button>
+        </div>
+      </div>
+      <div id="hsn-summary" class="summary">No result yet.</div>
+      <details class="card"><summary>Raw result</summary><pre id="hsn-out"></pre></details>
+    </section>
+
+    <section id="view-clients" class="view">
+      <header class="page-head">
+        <h1>Clients</h1>
+        <p>Client master for this machine. GSTIN facts are checked offline; names and addresses come from you or an import.</p>
+      </header>
+      <div class="card">
+        <div class="form-grid">
+          <label>GSTIN <input id="cl-gstin" value="29AAACR5055K1Z3" spellcheck="false" autocomplete="off"></label>
+          <label>Legal name <input id="cl-legal" value="Example Buyer Trading Pvt Ltd" autocomplete="off"></label>
+          <label>Trade name <input id="cl-trade" autocomplete="off"></label>
+          <label>Address <input id="cl-address1" autocomplete="off"></label>
+          <label>City <input id="cl-location" autocomplete="off"></label>
+          <label>PIN <input id="cl-pincode" inputmode="numeric" autocomplete="off"></label>
+          <label>Email <input id="cl-email" type="email" autocomplete="off"></label>
+          <label>Phone <input id="cl-phone" autocomplete="off"></label>
+        </div>
+        <div class="row">
+          <button class="primary" id="cl-add">Validate and save</button>
+          <button class="ghost" id="cl-clear">Clear form</button>
+        </div>
+      </div>
+      <div id="cl-summary" class="summary">No client selected.</div>
+      <div class="card">
+        <div class="card-head"><h2>Saved clients</h2><button class="ghost" id="cl-export">Export JSON</button></div>
+        <div class="table-wrap">
+          <table class="grid-table">
+            <thead><tr><th>GSTIN</th><th>Name</th><th>State</th><th>City</th><th>Email</th><th></th></tr></thead>
+            <tbody id="cl-table"><tr><td colspan="6" class="empty">No clients saved yet.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Import clients (CSV)</h2><button class="ghost" id="cl-import">Import</button></div>
+        <p class="hint">Header must include <code>gstin</code>. Also read: legalName, tradeName, address1, location, pincode, email, phone.</p>
+        <textarea id="cl-csv" class="code small" spellcheck="false">gstin,legalName,tradeName,address1,location,pincode,email,phone
+29AAACR5055K1Z3,Example Buyer Trading Pvt Ltd,Example Buyer,5 Industrial Layout,Bengaluru,560001,buyer@example.test,+91 80 1234 5678</textarea>
+        <div id="cl-import-summary" class="summary">No import yet.</div>
+      </div>
+      <div class="card note">
+        <strong>Why no automatic fetch?</strong> gst.gov.in protects search and login with a CAPTCHA. This tool does not bypass it.
+        You can paste a GSTIN and fill the profile, or import a CSV you already have. A licensed GSP API can sync it lawfully.
+      </div>
+    </section>
+
+    <section id="view-reports" class="view">
+      <header class="page-head">
+        <h1>Reports</h1>
+        <p>Sales summaries from computed invoices. Export any view to CSV.</p>
+      </header>
+      <div class="card">
+        <div class="form-grid">
+          <label>Report
+            <select id="rp-kind">
+              <option value="summary">Sales summary</option>
+              <option value="rate">Rate-wise</option>
+              <option value="hsn">HSN summary</option>
+              <option value="party">Party-wise</option>
+              <option value="type">B2B / B2C split</option>
+              <option value="month">Month-wise</option>
+            </select>
+          </label>
+        </div>
+        <div class="card-head"><h2>Invoices (JSON array)</h2><button class="ghost" id="rp-use-saved">Use saved</button></div>
+        <textarea id="rp-invoices" class="code small" spellcheck="false">[]</textarea>
+        <div class="row">
+          <button class="primary" id="rp-build">Build report</button>
+          <button class="ghost" id="rp-download" disabled>Download CSV</button>
+        </div>
+      </div>
+      <div id="rp-summary" class="summary">No result yet.</div>
+      <div class="card"><div class="table-wrap"><table id="rp-table"><thead></thead><tbody></tbody></table></div></div>
+      <details class="card"><summary>Raw result</summary><pre id="rp-out"></pre></details>
+    </section>
+
+    <section id="view-data" class="view">
+      <header class="page-head">
+        <h1>Import / export</h1>
+        <p>Move a sales register into the workspace, or take the workspace out as JSON or CSV.</p>
+      </header>
+      <div class="card">
+        <div class="card-head"><h2>Import sales register (CSV)</h2><button class="ghost" id="data-import">Parse and add</button></div>
+        <p class="hint">One row per line item. Required: invoiceNumber, invoiceDate, description, unitPrice, rate. Also read: invoiceType, supplierGstin, recipientGstin, recipientName, placeOfSupply, hsn, uqc, quantity, discount, cessRate.</p>
+        <textarea id="data-csv" class="code" spellcheck="false">invoiceNumber,invoiceDate,invoiceType,supplierGstin,recipientGstin,recipientName,placeOfSupply,description,hsn,uqc,quantity,unitPrice,rate
+INV/2026-27/0100,2026-07-10,B2B,27AAGCB7383J1Z8,29AAACR5055K1Z3,Example Buyer Trading Pvt Ltd,29,Industrial widget,8471,NOS,2,500.00,18</textarea>
+      </div>
+      <div id="data-summary" class="summary">No import yet.</div>
+      <div class="card">
+        <div class="card-head"><h2>Workspace</h2></div>
+        <div class="row">
+          <button class="ghost" id="data-export-json">Export JSON</button>
+          <button class="ghost" id="data-export-csv">Export CSV</button>
+          <button class="ghost" id="data-clear">Clear workspace</button>
+        </div>
+        <details><summary>Preview</summary><pre id="data-out"></pre></details>
+      </div>
+    </section>
+
+    <section id="view-portal" class="view">
+      <header class="page-head">
+        <h1>Portal session</h1>
+        <p>Connect through a licensed GSP/ASP API. No gst.gov.in password and no CAPTCHA here.</p>
+      </header>
+      <div class="card">
+        <div class="form-grid">
+          <label>GSTIN <input id="portal-gstin" value="27AAGCB7383J1Z8" spellcheck="false" autocomplete="off"></label>
+          <label>Return
+            <select id="portal-return">
+              <option>GSTR1</option><option>GSTR3B</option><option>GSTR2B</option>
+              <option>GSTR4</option><option>GSTR6</option><option>GSTR7</option>
+              <option>GSTR8</option><option>GSTR9</option><option>GSTR9C</option>
+            </select>
+          </label>
+          <label>Period (MMYYYY) <input id="portal-period" autocomplete="off"></label>
+        </div>
+        <div class="row">
+          <button class="primary" id="portal-connect">Create session</button>
+          <button class="ghost" id="portal-download">Download</button>
+          <button class="ghost" id="portal-upload">Upload draft</button>
+          <button class="ghost" id="portal-close">Close session</button>
+        </div>
+      </div>
+      <div id="portal-summary" class="summary">No session.</div>
+      <details class="card"><summary>Raw result</summary><pre id="portal-out"></pre></details>
+      <div class="card note">
+        <strong>Provider configuration:</strong> set GST_GSP_BASE_URL, GST_GSP_CLIENT_ID and GST_GSP_CLIENT_SECRET.
+        The taxpayer authorises the connection at the provider, which returns a scoped token. Without a provider the buttons return 501.
+      </div>
+    </section>
+  </main>
+</div>
+<script src="/ui/app.js"></script>
+</body>
+</html>

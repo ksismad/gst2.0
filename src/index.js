@@ -1,0 +1,56 @@
+/**
+ * gst-forge public API.
+ *
+ * Everything is local and synchronous except the NIC adapters. Import from
+ * here rather than reaching into src/ paths.
+ */
+
+export { STATES, stateCodeOf, stateOf, stateNameOf, isUnionTerritory } from './domain/states.js';
+export {
+  validateGstin,
+  isValidGstin,
+  generateGstin,
+  gstinCheckDigit,
+  normalizeGstin,
+  PAN_ENTITY_TYPES,
+} from './domain/gstin.js';
+export {
+  parseScaled,
+  toPaise,
+  toMilli,
+  applyRate,
+  applyRateDivided,
+  roundToRupee,
+  divRoundHalfUp,
+  mulDivRound,
+  sum,
+  toRupees,
+  formatINR,
+} from './domain/money.js';
+export { HsnIndex, defaultHsnIndex, loadHsnFile, isStandardRate, RATE_SLABS, SAMPLE_DATA_NOTICE } from './domain/rates.js';
+export { determinePlaceOfSupply, classifySupply, splitFor } from './domain/place-of-supply.js';
+export { computeLine, computeInvoice, summariseByRate, GstValidationError } from './domain/tax-engine.js';
+
+export {
+  GST_SCHEMA_VERSION,
+  parseFp,
+  fpOf,
+  toIsoDate,
+  gstrDate,
+  einvoiceDate,
+  isDateInPeriod,
+  financialYearOf,
+  dueDate,
+  stableStringify,
+  sha256,
+  jsonSafe,
+} from './documents/common.js';
+export { buildGstr1, validateGstr1, B2CL_THRESHOLD_PAISE } from './documents/gstr1.js';
+export { buildGstr3b, computeLiability } from './documents/gstr3b.js';
+
+export { IrpClient, buildEInvoicePayload, validateEInvoicePayload, EINVOICE_VERSION } from './providers/irp.js';
+export { EwbClient, buildEwbPayload, validateEwbPayload } from './providers/ewb.js';
+export { GstApiError, requestJson } from './providers/http.js';
+export { encryptPayload, decryptPayload, generateAppKey, signJwtHs256, ENVELOPE } from './providers/crypto.js';
+export { startServer } from './server.js';
+export { startMockNic, createMockNic, MOCK_APP_KEY } from './providers/mock/nic-mock.js';

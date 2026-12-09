@@ -1,0 +1,29 @@
+{
+  "invoice": {
+    "invoiceNumber": "INV/2026-27/0001",
+    "invoiceDate": "2026-07-10",
+    "invoiceType": "B2B",
+    "supplierGstin": "27AAGCB7383J1Z8",
+    "recipientGstin": "29AAACR5055K1Z3",
+    "recipientName": "Example Buyer Trading Pvt Ltd",
+    "placeOfSupply": "29",
+    "lines": [
+      {
+        "description": "Industrial widget, model W-100",
+        "hsn": "8471",
+        "uqc": "NOS",
+        "quantity": 2,
+        "unitPrice": "500.00",
+        "rate": 18
+      },
+      {
+        "description": "Outbound freight recovered from buyer",
+        "hsn": "9965",
+        "uqc": "OTH",
+        "quantity": 1,
+        "unitPrice": "100.00",
+        "rate": 18
+      }
+    ]
+  }
+}
