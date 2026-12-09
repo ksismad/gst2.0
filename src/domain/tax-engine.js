@@ -126,19 +126,13 @@ export function computeLine(line, context) {
     igstPaise = applyRate(taxablePaise, rate);
   }
 
-  let totalTaxPaise = cgstPaise + sgstPaise + igstPaise + cessPaise;
+  const totalTaxPaise = cgstPaise + sgstPaise + igstPaise + cessPaise;
   if (line.taxIncluded) {
+    // Back the taxable value out so taxable + tax equals what the customer
+    // paid. This single adjustment makes any further rounding delta exactly
+    // zero; the tax heads stay as computed on the backed-out value.
     const implied = taxablePaise + totalTaxPaise;
     taxablePaise += netPaise - implied;
-    // Recompute only the rounding delta against the final taxable value so
-    // taxIncluded invoices still add up to the amount the customer paid.
-    const delta = netPaise - (taxablePaise + totalTaxPaise);
-    if (delta !== 0n) {
-      if (cgstPaise === 0n && sgstPaise === 0n && igstPaise === 0n) cessPaise += delta;
-      else if (igstPaise !== 0n) igstPaise += delta;
-      else cgstPaise += delta;
-      totalTaxPaise += delta;
-    }
   }
   if (taxablePaise < 0n) throw new GstValidationError('TAXABLE_NEGATIVE', 'computed taxable value is negative');
 

@@ -61,6 +61,25 @@ test('tax-inclusive pricing backs out the taxable value', () => {
   assert.equal(line.totalPaise, 118000n);
 });
 
+test('tax-inclusive odd amounts and cess-only lines still add up', () => {
+  const gst = computeLine(
+    { unitPrice: '1121.37', rate: 18, cessRate: 12, taxIncluded: true },
+    { classification: 'intra' },
+  );
+  assert.equal(gst.totalPaise, gst.grossAmountPaise);
+  assert.equal(gst.taxableValuePaise + gst.totalTaxPaise, gst.grossAmountPaise);
+
+  const cessOnly = computeLine(
+    { unitPrice: '1121.37', rate: 0, cessRate: 12, taxIncluded: true },
+    { classification: 'intra' },
+  );
+  assert.equal(cessOnly.cgstPaise, 0n);
+  assert.equal(cessOnly.sgstPaise, 0n);
+  assert.equal(cessOnly.igstPaise, 0n);
+  assert.ok(cessOnly.cessPaise > 0n);
+  assert.equal(cessOnly.totalPaise, cessOnly.grossAmountPaise);
+});
+
 test('quantity uses three-decimal milli-units', () => {
   const line = computeLine({ quantity: '1.250', unitPrice: '80.00', rate: 5 }, { classification: 'intra' });
   assert.equal(line.grossAmountPaise, 10000n);
