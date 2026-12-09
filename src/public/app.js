@@ -66,6 +66,10 @@
     });
   }
 
+  function get(path) {
+    return api(path);
+  }
+
   function setSummary(id, html, tone) {
     const node = $(id);
     node.className = 'summary' + (tone ? ` ${tone}` : '');
@@ -1455,6 +1459,219 @@
     });
   }
 
+  // --------------------------------------------------------------------- forms
+
+  let formsCatalog = null;
+  let lastPrepared = null;
+
+  const PREP_SAMPLES = {
+    'GSTR-4': {
+      fy: '2024-25',
+      turnover: 1200000,
+      outward: { taxable: 1000000, nilExempt: 50000, nonGst: 150000 },
+      inwardReverseCharge: { cgst: 9000, sgst: 9000 },
+      itc: { availed: { igst: 5000 }, reversed: { igst: 1000 } },
+      taxPaid: { cgst: 9000, sgst: 9000, interest: 100 },
+    },
+    'CMP-08': {
+      fp: '062026',
+      outward: { taxable: 300000 },
+      taxPayable: { cgst: 3000, sgst: 3000 },
+      taxPaid: { cgst: 3000, sgst: 3000 },
+    },
+    'GSTR-6': {
+      fp: '072026',
+      itcAvailable: { igst: 1000 },
+      distributions: [
+        { recipientGstin: '29AAACR5055K1Z3', documentNumber: 'ISD-1', documentDate: '2026-07-05', igst: 400 },
+      ],
+    },
+    'GSTR-7': {
+      fp: '072026',
+      deductions: [
+        { deducteeGstin: '29AAACR5055K1Z3', invoiceNumber: 'TDS-1', invoiceDate: '2026-07-03', taxableValue: 100000, igst: 1000, deposited: 1000 },
+      ],
+    },
+    'GSTR-8': {
+      fp: '072026',
+      supplies: [{ supplierGstin: '29AAACR5055K1Z3', netSupplies: 100000, igst: 500 }],
+    },
+    'ITC-04': {
+      fy: '2026-27',
+      quarter: 'Q1',
+      entries: [
+        { challanNumber: 'C-1', challanDate: '2026-05-04', jobWorkerGstin: '29AAACR5055K1Z3', direction: 'sent', type: 'input', hsn: '8471', uqc: 'NOS', quantity: 10, taxableValue: 5000 },
+        { challanNumber: 'C-2', challanDate: '2026-06-04', jobWorkerGstin: '29AAACR5055K1Z3', direction: 'receivedBack', type: 'input', hsn: '8471', uqc: 'NOS', quantity: 8, taxableValue: 4000 },
+      ],
+    },
+    'PMT-06': { period: '072026', heads: { igst: 1000, interest: 100, lateFee: 50 } },
+    'DRC-03': {
+      cause: 'Voluntary payment of tax missed in GSTR-3B',
+      period: '072026',
+      heads: { cgst: 500 },
+      interest: 25,
+    },
+    'GSTR-9': {
+      fy: '2024-25',
+      gstr1: {
+        gstin: '27AAGCB7383J1Z8',
+        fp: '032025',
+        b2b: [{ ctin: '29AAACR5055K1Z3', inv: [{ inum: 'A-1', idt: '10-03-2025', itms: [{ itm_det: { txval: 1000, iamt: 180 } }] }] }],
+      },
+      gstr3b: { gstin: '27AAGCB7383J1Z8', sup_details: { osup_det: { txval: 1000, iamt: 180 } } },
+      taxPaid: { igst: 180 },
+    },
+    'GSTR-9C': {
+      gstr9: { tables: { 4: [{ table: '4N', txval: 1600, iamt: 180 }], 5: [], 6: [{ table: '6N', iamt: 100 }], 9: [{ table: '9A', iamt: 180 }] } },
+      audited: { turnover: 1600, taxPayable: 180, itcAvailed: 100 },
+    },
+  };
+
+  function formBadges(form) {
+    return [
+      form.build ? '<span class="pill ok">prepare</span>' : '',
+      form.download ? '<span class="pill">download</span>' : '',
+      form.upload ? '<span class="pill">upload</span>' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
+
+  function renderForms() {
+    if (!formsCatalog) {
+      $('forms-stats').innerHTML = '<div class="stat"><div class="label">Catalog</div><div class="value">loading…</div></div>';
+      $('forms-catalog').innerHTML = '<p class="empty">Loading the form catalog…</p>';
+      return;
+    }
+    const { forms, categories, preparable, uploadable, downloadable } = formsCatalog;
+    const cards = [
+      ['Forms', String(forms.length), `${categories.length} categories`],
+      ['Preparable', String(preparable.length), 'built-in workpaper builders'],
+      ['Provider download', String(downloadable.length), 'return types the GSP can fetch'],
+      ['Provider upload', String(uploadable.length), 'return types the GSP can accept'],
+    ];
+    $('forms-stats').innerHTML = cards
+      .map(([label, value, hint]) => `<div class="stat"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div><div class="hint">${esc(hint)}</div></div>`)
+      .join('');
+
+    const search = $('forms-search').value.trim().toLowerCase();
+    const matches = forms.filter((form) => {
+      if (!search) return true;
+      return [form.code, form.name, form.who, form.purpose, form.frequency, form.due]
+        .join(' ')
+        .toLowerCase()
+        .includes(search);
+    });
+    if (matches.length === 0) {
+      $('forms-catalog').innerHTML = '<p class="empty">No form matches that search.</p>';
+      return;
+    }
+    $('forms-catalog').innerHTML = categories
+      .map((category) => {
+        const rows = matches.filter((form) => form.category === category.id);
+        if (rows.length === 0) return '';
+        return `<h3 class="cm-section">${esc(category.label)}</h3>
+          <div class="table-wrap">
+            <table class="grid-table forms-table">
+              <thead><tr><th>Form</th><th>Purpose</th><th>Who / when</th><th>Support</th></tr></thead>
+              <tbody>
+                ${rows
+                  .map(
+                    (form) => `<tr>
+                      <td><div class="cm-item-name">${esc(form.code)}</div><div class="muted">${esc(form.name)}</div></td>
+                      <td>${esc(form.purpose)}</td>
+                      <td><div>${esc(form.who)}</div><div class="muted">${esc(form.frequency)} · ${esc(form.due)}</div></td>
+                      <td>${formBadges(form)}</td>
+                    </tr>`,
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>`;
+      })
+      .join('');
+  }
+
+  async function loadForms(force = false) {
+    if (formsCatalog && !force) {
+      renderForms();
+      return formsCatalog;
+    }
+    const result = await get('/api/v1/forms');
+    if (!result.ok) {
+      $('forms-catalog').innerHTML = `<p class="empty">${esc(errorBanner(result.data))}</p>`;
+      return null;
+    }
+    formsCatalog = result.data;
+    const select = $('prep-form');
+    select.innerHTML = formsCatalog.preparable
+      .map((code) => {
+        const form = formsCatalog.forms.find((entry) => entry.code === code);
+        return `<option value="${esc(code)}">${esc(code)}${form ? ` — ${esc(form.name)}` : ''}</option>`;
+      })
+      .join('');
+    if (select.value) fillPrepSample();
+    renderForms();
+    return formsCatalog;
+  }
+
+  function fillPrepSample() {
+    const code = $('prep-form').value;
+    const sample = PREP_SAMPLES[code] ?? {};
+    $('prep-input').value = JSON.stringify(sample, null, 2);
+    const form = formsCatalog?.forms.find((entry) => entry.code === code);
+    $('prep-hint').textContent = form
+      ? `${form.code}: ${form.purpose} Due ${form.due.toLowerCase()}.`
+      : 'Edit the JSON for the figures you hold, then prepare.';
+    setSummary('prep-summary', 'No result yet.');
+    lastPrepared = null;
+    $('prep-download').disabled = true;
+    print('prep-out', '');
+  }
+
+  async function runPrepare() {
+    const code = $('prep-form').value;
+    let body;
+    try {
+      body = JSON.parse($('prep-input').value || '{}');
+    } catch (error) {
+      setSummary('prep-summary', `<span class="bad">JSON error</span> · ${esc(error.message)}`, 'bad');
+      return;
+    }
+    if (!body.gstin && $('prep-gstin').value.trim()) body.gstin = $('prep-gstin').value.trim().toUpperCase();
+    const result = await post(`/api/v1/forms/${encodeURIComponent(code)}/build`, body);
+    const data = result.data;
+    if (!data) {
+      setSummary('prep-summary', errorBanner(data), 'bad');
+      return;
+    }
+    lastPrepared = data;
+    $('prep-download').disabled = false;
+    print('prep-out', data);
+    const summary = data.summary
+      ? Object.entries(data.summary)
+          .slice(0, 8)
+          .map(([key, value]) => {
+            if (value && typeof value === 'object') {
+              const parts = Object.entries(value)
+                .filter(([, amount]) => Number(amount))
+                .map(([head, amount]) => `${head} ${money(amount)}`)
+                .join(', ');
+              return `${esc(key)}: ${parts || 'nil'}`;
+            }
+            return `${esc(key)}: ${typeof value === 'number' ? money(value) : esc(value)}`;
+          })
+          .join(' · ')
+      : '';
+    setSummary(
+      'prep-summary',
+      `<span class="${result.ok && data.valid ? 'good' : 'bad'}">${result.ok && data.valid ? 'Prepared' : 'Needs attention'}</span> · ${esc(data.form ?? code)}${
+        summary ? ` · ${summary}` : ''
+      }${issues(data.warnings, 3, 'warn')}${issues(data.errors, 3, 'bad')}`,
+      result.ok && data.valid ? '' : 'bad',
+    );
+  }
+
   // ------------------------------------------------------------------- reports
 
   const REPORT_MONEY_KEYS = new Set(['taxableValue', 'cgst', 'sgst', 'igst', 'cess', 'totalTax', 'invoiceValue']);
@@ -1862,6 +2079,7 @@
       view.classList.toggle('active', view.id === `view-${name}`);
     });
     if (name === 'overview') renderOverview();
+    if (name === 'forms') loadForms();
   }
 
   function bind() {
@@ -1926,6 +2144,13 @@
     $('itc-run').addEventListener('click', () => { runSetOff(); });
     $('gstin-run').addEventListener('click', () => { validateGstin(); });
     $('hsn-run').addEventListener('click', () => { lookupHsn(); });
+
+    $('forms-search').addEventListener('input', () => renderForms());
+    $('prep-form').addEventListener('change', fillPrepSample);
+    $('prep-run').addEventListener('click', () => { runPrepare(); });
+    $('prep-download').addEventListener('click', () => {
+      if (lastPrepared) download(`${lastPrepared.form ?? 'gst-form'}-preparation.json`, lastPrepared);
+    });
 
     $('rp-use-saved').addEventListener('click', () => {
       $('rp-invoices').value = JSON.stringify(savedInvoices(), null, 2);

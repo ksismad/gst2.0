@@ -99,7 +99,10 @@ test('HTTP API serves health, validation, computation and documents', async (t) 
 
   const features = await fetch(`${app.url}/api/v1/features`).then((response) => response.json());
   assert.ok(features.implemented.gstr3b);
-  assert.ok(features.notImplemented.gstr9c);
+  assert.ok(features.implemented.gstr9);
+  assert.ok(features.implemented.gstr9c);
+  assert.ok(features.implemented.formsCatalog);
+  assert.ok(features.notImplemented.filing);
 
   const due = await fetch(`${app.url}/api/v1/due-dates?kind=GSTR3B&fp=072026&turnover=1000000`).then((response) => response.json());
   assert.equal(due.dueDate, '2026-08-20');
@@ -239,6 +242,46 @@ INV-CSV-1,2026-07-10,B2B,${SUPPLIER},${BUYER},29,Widget,8471,NOS,2,500.00,18
   assert.equal(report.invoiceCount, 1);
   assert.equal(report.totals.taxableValue, 1000);
   assert.equal(report.byHsn[0].hsn, '8471');
+
+  const forms = await fetch(`${app.url}/api/v1/forms`).then((response) => response.json());
+  assert.ok(forms.forms.length >= 20);
+  assert.ok(forms.categories.length >= 5);
+  const gstr9Form = await fetch(`${app.url}/api/v1/forms/gstr-9`).then((response) => response.json());
+  assert.equal(gstr9Form.form.code, 'GSTR-9');
+  const missingForm = await fetch(`${app.url}/api/v1/forms/nope`);
+  assert.equal(missingForm.status, 404);
+
+  const gstr9 = await fetch(`${app.url}/api/v1/forms/GSTR-9/build`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      gstin: SUPPLIER,
+      fy: '2024-25',
+      gstr1: {
+        gstin: SUPPLIER,
+        fp: '032025',
+        b2b: [{ ctin: BUYER, inv: [{ inum: 'A-1', idt: '10-03-2025', itms: [{ itm_det: { txval: 1000, iamt: 180 } }] }] }],
+      },
+      gstr3b: { gstin: SUPPLIER, sup_details: { osup_det: { txval: 1000, iamt: 180 } } },
+      taxPaid: { igst: 180 },
+    }),
+  }).then((response) => response.json());
+  assert.equal(gstr9.form, 'GSTR-9');
+  assert.equal(gstr9.tables[4].find((entry) => entry.table === '4B').txval, 1000);
+
+  const gstr4 = await fetch(`${app.url}/api/v1/forms/GSTR-4/build`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ gstin: SUPPLIER, fy: '2024-25', outward: { taxable: 10_00_000 }, taxPaid: { cgst: 5_000, sgst: 5_000 } }),
+  }).then((response) => response.json());
+  assert.equal(gstr4.document.table4.total, 10_00_000);
+
+  const referenceOnly = await fetch(`${app.url}/api/v1/forms/GSTR-2A/build`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(referenceOnly.status, 501);
 
   const gsp = await fetch(`${app.url}/api/v1/gstn/session`);
   assert.equal(gsp.status, 501);

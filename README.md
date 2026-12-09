@@ -60,8 +60,10 @@ Mapped against the feature list on ClearTax's public GST product page.
 | Uploading / filing | ⚠️ | GSP draft upload + verify; final filing stays with the portal/provider |
 | GSTR-2A/2B reconciliation | ✅ | 2B vs books matching, tolerance, duplicates, IMS plan |
 | IMS actions | ⚠️ | action plan only; no IMS API calls |
-| GSTR-9 / 9C | ❌ | not built |
-| GSTR-4 / 6 / 7 / 8 | ❌ | not built |
+| GSTR-9 / 9C | ✅ | preparation tables 4–9, 14, 18 and a 9C reconciliation workpaper |
+| GSTR-4 / 6 / 7 / 8 | ✅ | composition, ISD, TDS and TCS preparation builders |
+| ITC-04 / PMT-06 / DRC-03 | ✅ | job-work statement, challan and voluntary-payment workpapers |
+| Form catalog | ✅ | 38 public forms with who/when/purpose and support flags |
 | GL/ERP streaming | ❌ | not built |
 | Deploy anywhere | ✅ | single Node server, Vercel function adapter, GitHub Actions |
 
@@ -175,6 +177,11 @@ Credit notes use the same shape plus `noteNumber`, `noteDate` and
 | POST | `/api/v1/gstr1/validate` | `{ "document": { ... } }` |
 | POST | `/api/v1/gstr3b/build` | invoices, ITC, inward RCM |
 | POST | `/api/v1/itc/setoff` | liability and credit heads |
+| GET | `/api/v1/forms` | form catalog, support flags and preparable list |
+| GET | `/api/v1/forms/:code` | one form with its builder name |
+| POST | `/api/v1/forms/:code/build` | prepare GSTR-4, 6, 7, 8, 9, 9C, CMP-08, ITC-04, PMT-06 or DRC-03 |
+| POST | `/api/v1/gstr9/build` | GSTR-9 preparation alias |
+| POST | `/api/v1/gstr9c/reconcile` | GSTR-9C reconciliation alias |
 | POST | `/api/v1/parties/validate` | `{ "gstin": "...", "legalName": "..." }` |
 | POST | `/api/v1/parties/import` | `{ "csv": "gstin,legalName,..." }` |
 | GET | `/api/v1/clients/schema` | client enums and completeness fields |
@@ -286,6 +293,32 @@ INV/2026-27/0100,2026-07-10,B2B,27AAGCB7383J1Z8,29AAACR5055K1Z3,29,Industrial wi
 form. `POST /api/v1/reports/sales` returns totals, rate-wise, HSN-wise,
 party-wise, type-wise and month-wise rows. The workbench can export any report
 or the whole workspace as CSV/JSON.
+
+## Annual and special returns
+
+The workbench catalogues the public GST form set and prepares the forms that
+can be computed from figures you already keep. `GET /api/v1/forms` returns
+each form with who files it, its frequency, purpose, due date, and whether this
+tool can build, download or upload it.
+
+```bash
+# GSTR-9 from a year of GSTR-1 and GSTR-3B documents
+curl -s localhost:8787/api/v1/gstr9/build \
+  -H 'content-type: application/json' \
+  -d '{"gstin":"27AAGCB7383J1Z8","fy":"2024-25","gstr1":{...},"gstr3b":{...},"taxPaid":{"igst":180}}'
+
+# GSTR-4, CMP-08, GSTR-6/7/8, ITC-04, PMT-06 or DRC-03
+curl -s localhost:8787/api/v1/forms/GSTR-4/build \
+  -H 'content-type: application/json' \
+  -d '{"gstin":"27AAGCB7383J1Z8","fy":"2024-25","outward":{"taxable":1000000}}'
+```
+
+Each builder returns a table-by-table preparation document with `valid`,
+`errors`, `warnings`, `summary` and `notes`. GSTR-9 accepts `portalDocument`
+to pass an existing offline-utility file through unchanged. GSTR-9C
+reconciles audited turnover, tax and ITC with the GSTR-9 figures and records
+differences and reasons; certification still needs a CA or CMA. The portal or
+the licensed GSP owns the final upload schema.
 
 ## Portal sessions (GSP)
 

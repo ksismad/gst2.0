@@ -16,6 +16,7 @@
       <button data-view="invoice">Invoices</button>
       <button data-view="gstr1">GSTR-1</button>
       <button data-view="gstr3b">GSTR-3B</button>
+      <button data-view="forms">Forms</button>
       <button data-view="itc">ITC set-off</button>
       <button data-view="clients">Clients</button>
       <button data-view="reports">Reports</button>
@@ -144,6 +145,48 @@
       </div>
       <div id="b3-summary" class="summary">No result yet.</div>
       <details class="card"><summary>Raw result</summary><pre id="b3-out"></pre></details>
+    </section>
+
+    <section id="view-forms" class="view">
+      <header class="page-head">
+        <h1>GST forms</h1>
+        <p>Every return, statement and payment form with who files it, when it is due, and what this workbench can prepare or fetch.</p>
+      </header>
+
+      <div id="forms-stats" class="stats"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Form catalog</h2>
+          <input id="forms-search" class="cm-search" placeholder="Search form, purpose or taxpayer" autocomplete="off">
+        </div>
+        <div id="forms-catalog"><p class="empty">Loading the form catalog…</p></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Prepare a form</h2>
+          <span class="muted">a table-by-table workpaper from figures you supply</span>
+        </div>
+        <div class="form-grid">
+          <label>Form <select id="prep-form"></select></label>
+          <label>GSTIN <input id="prep-gstin" value="27AAGCB7383J1Z8" spellcheck="false" autocomplete="off"></label>
+        </div>
+        <p class="hint" id="prep-hint">Pick a form with a built-in builder.</p>
+        <textarea id="prep-input" class="code small" spellcheck="false"></textarea>
+        <div class="row">
+          <button class="primary" id="prep-run">Prepare</button>
+          <button class="ghost" id="prep-download" disabled>Download JSON</button>
+        </div>
+        <div id="prep-summary" class="summary">No result yet.</div>
+        <details class="card"><summary>Raw result</summary><pre id="prep-out"></pre></details>
+      </div>
+
+      <div class="card note">
+        <strong>What the builders do.</strong> They aggregate figures you already keep into the return's tables and flag gaps.
+        They do not file, and the portal or your GSP owns the final upload schema. Due dates are general statutory dates;
+        confirm extensions and turnover thresholds on gst.gov.in.
+      </div>
     </section>
 
     <section id="view-itc" class="view">

@@ -35,6 +35,17 @@ import {
 import { salesReport } from './documents/reports.js';
 import { reconcile2b, planIms } from './documents/recon.js';
 import { syncReturns } from './documents/sync.js';
+import {
+  GST_FORMS,
+  FORM_SET_NOTICE,
+  findForm,
+  groupedForms,
+  UPLOADABLE_RETURN_TYPES,
+  DOWNLOADABLE_RETURN_TYPES,
+  BUILDERS,
+} from './documents/catalog.js';
+import { buildGstr9, reconcileGstr9c } from './documents/annual.js';
+import { SPECIAL_BUILDERS } from './documents/special.js';
 import { createFileArchive } from './storage/archive.js';
 import { IrpClient } from './providers/irp.js';
 import { EwbClient } from './providers/ewb.js';
@@ -289,12 +300,15 @@ async function handle(request, response) {
         gstr2bReconciliation: '2B vs purchase books matching with tolerance, duplicate detection and IMS plan',
         gstnSession: 'licensed GSP token session, return download and upload',
         gstnSync: 'bulk pull by period, optional draft upload and local archive',
+        formsCatalog: 'public GST form set with who/frequency/purpose/due and build/download/upload support',
+        gstr9: 'GSTR-9 annual preparation tables 4, 5, 6, 7, 8, 9, 14 and 18',
+        gstr9c: 'GSTR-9C turnover, tax and ITC reconciliation workpaper',
+        specialReturns: 'GSTR-4, CMP-08, GSTR-6, GSTR-7, GSTR-8, ITC-04, PMT-06 and DRC-03 preparation',
       },
       notImplemented: {
-        gstr9: 'annual return and reconciliation',
-        gstr9c: 'reconciliation statement',
-        isd: 'GSTR-6 distribution',
         filing: 'final filing stays on gst.gov.in or with the GSP',
+        imsActions: 'IMS action plan only; no IMS API calls',
+        dynamicViews: 'GSTR-2A is provider-side and read-only; use GSTR-2B reconciliation',
       },
       notices: [SAMPLE_DATA_NOTICE],
     });
@@ -462,6 +476,53 @@ async function handle(request, response) {
   if (method === 'POST' && path === '/api/v1/itc/setoff') {
     const body = await readBody(request);
     return send(response, 200, computeLiability({ liability: body.liability ?? {}, credit: body.credit ?? {} }));
+  }
+
+  if (method === 'GET' && path === '/api/v1/forms') {
+    return send(response, 200, {
+      categories: groupedForms(),
+      forms: GST_FORMS,
+      uploadable: UPLOADABLE_RETURN_TYPES,
+      downloadable: DOWNLOADABLE_RETURN_TYPES,
+      preparable: [...Object.keys(SPECIAL_BUILDERS), 'GSTR-9', 'GSTR-9C'],
+      notice: FORM_SET_NOTICE,
+    });
+  }
+
+  if (method === 'GET' && path.startsWith('/api/v1/forms/')) {
+    const code = decodeURIComponent(path.slice('/api/v1/forms/'.length));
+    const form = findForm(code);
+    if (!form) return fail(response, 404, 'FORM_NOT_FOUND', `no GST form matches ${code}`);
+    return send(response, 200, { form, builder: BUILDERS[form.code] ?? null, notice: FORM_SET_NOTICE });
+  }
+
+  if (method === 'POST' && path === '/api/v1/gstr9/build') {
+    const body = await readBody(request);
+    const result = buildGstr9(body);
+    return send(response, result.valid ? 200 : 422, result);
+  }
+
+  if (method === 'POST' && path === '/api/v1/gstr9c/reconcile') {
+    const body = await readBody(request);
+    const result = reconcileGstr9c(body);
+    return send(response, result.valid ? 200 : 422, result);
+  }
+
+  const buildMatch = /^\/api\/v1\/forms\/([^/]+)\/build$/.exec(path);
+  if (method === 'POST' && buildMatch) {
+    const code = decodeURIComponent(buildMatch[1]);
+    const form = findForm(code);
+    if (!form) return fail(response, 404, 'FORM_NOT_FOUND', `no GST form matches ${code}`);
+    if (!form.build) return fail(response, 501, 'BUILDER_NOT_AVAILABLE', `${form.code} is a reference or provider-side form; this workbench does not compute it`);
+    const body = await readBody(request);
+    let result;
+    if (form.code === 'GSTR-1') result = buildGstr1(body);
+    else if (form.code === 'GSTR-3B') result = buildGstr3b(body);
+    else if (form.code === 'GSTR-9') result = buildGstr9(body);
+    else if (form.code === 'GSTR-9C') result = reconcileGstr9c(body);
+    else if (SPECIAL_BUILDERS[form.code]) result = SPECIAL_BUILDERS[form.code](body);
+    else return fail(response, 501, 'BUILDER_NOT_AVAILABLE', `no preparation builder is wired for ${form.code}`);
+    return send(response, result.valid ? 200 : 422, result);
   }
 
   if (method === 'GET' && path === '/api/v1/gstn/archive') {
@@ -638,6 +699,11 @@ async function handle(request, response) {
         'POST /api/v1/gstr1/validate',
         'POST /api/v1/gstr3b/build',
         'POST /api/v1/itc/setoff',
+        'GET /api/v1/forms',
+        'GET /api/v1/forms/:code',
+        'POST /api/v1/forms/:code/build',
+        'POST /api/v1/gstr9/build',
+        'POST /api/v1/gstr9c/reconcile',
         'POST /api/v1/parties/validate',
         'POST /api/v1/parties/import',
         'GET /api/v1/clients/schema',

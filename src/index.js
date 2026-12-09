@@ -65,6 +65,28 @@ export { parseCsv, parseInvoiceCsv, invoicesToCsv } from './documents/csv.js';
 export { salesReport } from './documents/reports.js';
 export { reconcile2b, planIms, normalizeGstr2b } from './documents/recon.js';
 export { syncReturns, periodRange } from './documents/sync.js';
+export {
+  GST_FORMS,
+  FORM_CATEGORIES,
+  FORM_SET_NOTICE,
+  findForm,
+  groupedForms,
+  UPLOADABLE_RETURN_TYPES,
+  DOWNLOADABLE_RETURN_TYPES,
+  BUILDERS,
+} from './documents/catalog.js';
+export { buildGstr9, reconcileGstr9c, normaliseAnnualGstr1 } from './documents/annual.js';
+export {
+  buildGstr4,
+  buildCmp08,
+  buildGstr6,
+  buildGstr7,
+  buildGstr8,
+  buildItc04,
+  buildPmt06,
+  buildDrc03,
+  SPECIAL_BUILDERS,
+} from './documents/special.js';
 export { createFileArchive } from './storage/archive.js';
 
 export { IrpClient, buildEInvoicePayload, validateEInvoicePayload, EINVOICE_VERSION } from './providers/irp.js';
