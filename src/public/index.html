@@ -476,6 +476,13 @@ INV/2026-27/0100,2026-07-10,B2B,27AAGCB7383J1Z8,29AAACR5055K1Z3,Example Buyer Tr
       </div>
       <div id="data-summary" class="summary">No import yet.</div>
       <div class="card">
+        <div class="card-head"><h2>Import GSTR-1 JSON</h2><button class="ghost" id="gstr1-import-run">Read file</button></div>
+        <p class="hint">Paste the GSTR-1 JSON you downloaded from the portal or received from your GSP. This only reads the file: it does not log in, download or file. Extract the JSON from the portal ZIP first.</p>
+        <label>GSTR-1 JSON<textarea id="gstr1-import" class="code" spellcheck="false"></textarea></label>
+        <div id="gstr1-import-summary" class="summary">No GSTR-1 file read yet.</div>
+        <details><summary>Sections, totals and warnings</summary><pre id="gstr1-import-out"></pre></details>
+      </div>
+      <div class="card">
         <div class="card-head"><h2>Reconcile GSTR-2B</h2><button class="primary" id="recon-run">Reconcile</button></div>
         <p class="hint">Paste the GSTR-2B JSON downloaded from the portal and a purchase register CSV. Matching is exact first, then normalised for separators and leading zeros. Credit and debit notes are matched separately; blocked ITC is never counted as claimable.</p>
         <label>GSTR-2B JSON<textarea id="recon-2b" class="code" spellcheck="false"></textarea></label>

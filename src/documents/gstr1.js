@@ -110,7 +110,7 @@ export function buildGstr1(input) {
 
   const hsnIndex = input.hsnIndex ?? defaultHsnIndex();
   const b2bByCtin = new Map();
-  const b2cl = [];
+  const b2clByPos = new Map();
   const b2csBuckets = new Map();
   const exp = [];
   const nilBuckets = new Map();
@@ -221,7 +221,7 @@ export function buildGstr1(input) {
         inv: [
           {
             inum: number,
-            invdt: gstrDate(invoice.invoiceDate),
+            idt: gstrDate(invoice.invoiceDate),
             val: toRupees(invoice.totals.grandTotalPaise),
             ...(invoice.shippingBill ? { ...invoice.shippingBill } : {}),
             itms: itemsFromLines(invoice.lines),
@@ -245,7 +245,7 @@ export function buildGstr1(input) {
       const entry = b2bByCtin.get(ctin) ?? { ctin, inv: [] };
       entry.inv.push({
         inum: number,
-        invdt: gstrDate(invoice.invoiceDate),
+        idt: gstrDate(invoice.invoiceDate),
         val: toRupees(invoice.totals.grandTotalPaise),
         pos,
         rchrg: invoice.reverseCharge ? 'Y' : 'N',
@@ -260,13 +260,15 @@ export function buildGstr1(input) {
     // B2C
     const grandTotalPaise = invoice.totals?.grandTotalPaise ?? 0n;
     if (classification === 'inter' && grandTotalPaise > B2CL_THRESHOLD_PAISE) {
-      b2cl.push({
+      const group = b2clByPos.get(pos) ?? { pos, inv: [] };
+      group.inv.push({
         inum: number,
-        invdt: gstrDate(invoice.invoiceDate),
+        idt: gstrDate(invoice.invoiceDate),
         val: toRupees(grandTotalPaise),
         pos,
         itms: itemsFromLines(invoice.lines),
       });
+      b2clByPos.set(pos, group);
       continue;
     }
 
@@ -338,7 +340,7 @@ export function buildGstr1(input) {
     hash: '',
   };
   if (b2bByCtin.size > 0) document.b2b = [...b2bByCtin.values()];
-  if (b2cl.length > 0) document.b2cl = b2cl;
+  if (b2clByPos.size > 0) document.b2cl = [...b2clByPos.values()];
   if (b2csBuckets.size > 0) document.b2cs = [...b2csBuckets.values()];
   if (exp.length > 0) document.exp = exp;
   if (cdnrByCtin.size > 0) document.cdnr = [...cdnrByCtin.values()];
@@ -471,7 +473,8 @@ export function validateGstr1(document) {
     for (const [invIndex, inv] of (entry.inv ?? []).entries()) {
       const invPath = `${path}.inv[${invIndex}]`;
       checkUnique(inv.inum, invPath);
-      if (!inv.invdt || !/^\d{2}-\d{2}-\d{4}$/.test(inv.invdt)) errors.push({ path: `${invPath}.invdt`, code: 'DATE', message: 'invdt must be DD-MM-YYYY' });
+      const invoiceDate = inv.idt ?? inv.invdt;
+      if (!invoiceDate || !/^\d{2}-\d{2}-\d{4}$/.test(invoiceDate)) errors.push({ path: `${invPath}.idt`, code: 'DATE', message: 'idt must be DD-MM-YYYY' });
       if (!(inv.val > 0)) errors.push({ path: `${invPath}.val`, code: 'VALUE', message: 'invoice value must be positive' });
       if (!isValidPos(inv.pos)) errors.push({ path: `${invPath}.pos`, code: 'POS', message: 'invalid place of supply' });
       if (!['Y', 'N'].includes(inv.rchrg)) errors.push({ path: `${invPath}.rchrg`, code: 'RCHRG', message: 'rchrg must be Y or N' });
@@ -479,12 +482,18 @@ export function validateGstr1(document) {
     }
   }
 
-  for (const [index, inv] of (document.b2cl ?? []).entries()) {
-    const path = `b2cl[${index}]`;
-    checkUnique(inv.inum, path);
-    if (!(inv.val > 250000)) errors.push({ path: `${path}.val`, code: 'B2CL_THRESHOLD', message: 'b2cl invoices must exceed ₹2,50,000' });
-    if (supplierState && inv.pos === supplierState) errors.push({ path: `${path}.pos`, code: 'B2CL_POS', message: 'b2cl must be inter-state' });
-    checkItems(inv.itms, path, inv.pos);
+  // The portal groups b2cl by place of supply; older documents here were flat.
+  for (const [index, entry] of (document.b2cl ?? []).entries()) {
+    const groupPos = entry?.pos;
+    const invoices = Array.isArray(entry?.inv) ? entry.inv : [entry];
+    for (const [invIndex, inv] of invoices.entries()) {
+      const path = Array.isArray(entry?.inv) ? `b2cl[${index}].inv[${invIndex}]` : `b2cl[${index}]`;
+      checkUnique(inv.inum, path);
+      if (!(inv.val > 250000)) errors.push({ path: `${path}.val`, code: 'B2CL_THRESHOLD', message: 'b2cl invoices must exceed ₹2,50,000' });
+      const pos = inv.pos ?? groupPos;
+      if (supplierState && pos === supplierState) errors.push({ path: `${path}.pos`, code: 'B2CL_POS', message: 'b2cl must be inter-state' });
+      checkItems(inv.itms, path, pos);
+    }
   }
 
   for (const [index, bucket] of (document.b2cs ?? []).entries()) {

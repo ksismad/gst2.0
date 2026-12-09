@@ -14,6 +14,7 @@ import { STATES } from './domain/states.js';
 import { defaultHsnIndex, SAMPLE_DATA_NOTICE } from './domain/rates.js';
 import { computeInvoice, GstValidationError } from './domain/tax-engine.js';
 import { buildGstr1, validateGstr1 } from './documents/gstr1.js';
+import { importGstr1 } from './documents/gstr1-import.js';
 import { buildGstr3b, computeLiability } from './documents/gstr3b.js';
 import { dueDate } from './documents/common.js';
 import { parseCsv, parseInvoiceCsv } from './documents/csv.js';
@@ -305,6 +306,7 @@ async function handle(request, response) {
         gstinValidation: 'checksum, state, PAN structure',
         taxEngine: 'intra/inter split, cess, reverse charge, tax-inclusive lines, round-off',
         gstr1: 'b2b, b2cl, b2cs, exp, cdnr, cdnur, nil, hsn, doc_issue',
+        gstr1Import: 'downloaded GSTR-1 JSON summary with section counts, tax totals and HSN/amendment checks',
         gstr3b: '3.1, 4, 5 plus s.49 ITC set-off',
         einvoice: 'IRP client and e-invoice 1.1 payload builder',
         ewaybill: 'EWB client and road payload builder',
@@ -562,6 +564,13 @@ async function handle(request, response) {
     return send(response, result.valid ? 200 : 422, result);
   }
 
+  if (method === 'POST' && path === '/api/v1/gstr1/import') {
+    const body = await readBody(request);
+    const document = body.document ?? body.gstr1Document ?? body;
+    const result = importGstr1(document, { validate: body.validate === true });
+    return send(response, result.valid ? 200 : 422, result);
+  }
+
   if (method === 'POST' && path === '/api/v1/gstr1/validate') {
     const body = await readBody(request);
     return send(response, 200, validateGstr1(body.document ?? body));
@@ -802,6 +811,7 @@ async function handle(request, response) {
         'POST /api/v1/gstin/generate',
         'POST /api/v1/tax/compute',
         'POST /api/v1/gstr1/build',
+        'POST /api/v1/gstr1/import',
         'POST /api/v1/gstr1/validate',
         'POST /api/v1/gstr3b/build',
         'POST /api/v1/itc/setoff',

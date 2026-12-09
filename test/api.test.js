@@ -606,3 +606,57 @@ test('API estimates late fee and validates e-invoice arithmetic', async (t) => {
   });
   assert.equal(missing.status, 400);
 });
+
+test('API reads a downloaded GSTR-1 JSON without contacting a portal', async (t) => {
+  const app = await startServer({ port: 0 });
+  t.after(() => app.close());
+
+  const document = {
+    gstin: SUPPLIER,
+    fp: '072026',
+    version: 'GSTR1-1.1',
+    hash: 'sample',
+    gstr1: {
+      b2b: [
+        {
+          ctin: BUYER,
+          inv: [
+            {
+              inum: 'INV/1',
+              idt: '10-07-2026',
+              val: 1180,
+              pos: '29',
+              rchrg: 'N',
+              inv_typ: 'R',
+              itms: [{ itm_det: { txval: 1000, rt: 18, iamt: 180, camt: 0, samt: 0, csamt: 0 } }],
+            },
+          ],
+        },
+      ],
+      b2cs: [{ pos: '27', txval: 10000, rt: 18, iamt: 0, camt: 900, samt: 900, csamt: 0, sply_ty: 'INTRA' }],
+      hsn: { data: [{ num: 1, hsn_sc: '8471', uqc: 'NOS', qty: 2, txval: 11000, iamt: 180, camt: 900, samt: 900, csamt: 0 }] },
+    },
+  };
+
+  const response = await fetch(`${app.url}/api/v1/gstr1/import`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ document }),
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.valid, true, JSON.stringify(body.errors));
+  assert.equal(body.period, 'July 2026');
+  assert.equal(body.totals.taxable, 11000);
+  assert.equal(body.totals.tax, 1980);
+  assert.equal(body.sections.b2b.count, 1);
+
+  const bad = await fetch(`${app.url}/api/v1/gstr1/import`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ document: { gstin: SUPPLIER } }),
+  });
+  assert.equal(bad.status, 422);
+  const failure = await bad.json();
+  assert.ok(failure.errors.some((error) => error.code === 'SECTIONS'));
+});

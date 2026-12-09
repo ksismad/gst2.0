@@ -62,6 +62,7 @@ export {
   jsonSafe,
 } from './documents/common.js';
 export { buildGstr1, validateGstr1, B2CL_THRESHOLD_PAISE } from './documents/gstr1.js';
+export { importGstr1 } from './documents/gstr1-import.js';
 export { buildGstr3b, computeLiability } from './documents/gstr3b.js';
 export { parseCsv, parseInvoiceCsv, invoicesToCsv } from './documents/csv.js';
 export { salesReport } from './documents/reports.js';

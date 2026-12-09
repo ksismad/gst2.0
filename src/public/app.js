@@ -2020,6 +2020,49 @@
     print('exposure-out', { totals, rows: data.rows, policy: data.policy, sources: data.sources, note: data.note });
   }
 
+  async function runGstr1Import() {
+    let document;
+    try {
+      document = JSON.parse($('gstr1-import').value);
+    } catch (error) {
+      setSummary('gstr1-import-summary', `<span class="bad">INVALID_JSON</span> · ${esc(error.message)}`, 'bad');
+      return;
+    }
+    const result = await post('/api/v1/gstr1/import', { document });
+    if (!result.ok) {
+      setSummary('gstr1-import-summary', errorBanner(result.data), 'bad');
+      print('gstr1-import-out', result.data);
+      return;
+    }
+    const data = result.data;
+    const totals = data.totals ?? {};
+    setSummary(
+      'gstr1-import-summary',
+      [
+        `<span class="good">${esc(data.period ?? data.fp)}</span>`,
+        esc(data.gstin),
+        `${totals.invoices ?? 0} invoice(s) and ${totals.b2csRows ?? 0} B2C(S) row(s)`,
+        `taxable ₹${money(totals.taxable)}`,
+        `tax ₹${money(totals.tax)}`,
+        `outward ₹${money(totals.outwardValue)}`,
+        data.notes?.credit?.tax > 0 ? `credit notes ₹${money(data.notes.credit.tax)}` : null,
+        data.warnings?.length ? `${data.warnings.length} warning(s)` : 'no warnings',
+        `<span class="hint">${esc(data.notesList?.find((note) => note.code === 'IMPORT_ONLY')?.message ?? '')}</span>`,
+        issues(data.warnings, 3, 'warn'),
+      ].filter(Boolean).join(' · '),
+      data.warnings?.length ? '' : '',
+    );
+    print('gstr1-import-out', {
+      gstin: data.gstin,
+      fp: data.fp,
+      sections: data.sections,
+      amendments: data.amendments,
+      totals: data.totals,
+      warnings: data.warnings,
+      notes: data.notesList,
+    });
+  }
+
   function fillDataSamples() {
     const sample2b = {
       data: {
@@ -2075,6 +2118,41 @@
       '27AAGCB7383J1Z8,inv-2026-27-1,10-07-2026,1000,180,1180,Yes',
       '27AAGCB7383J1Z8,INV/2026-27/0003,12-07-2026,500,90,590,Yes',
     ].join('\n');
+    $('gstr1-import').value = JSON.stringify(
+      {
+        gstin: '27AAGCB7383J1Z8',
+        fp: '072026',
+        version: 'GSTR1-1.1',
+        hash: 'sample',
+        gstr1: {
+          b2b: [
+            {
+              ctin: '29AAACR5055K1Z3',
+              inv: [
+                {
+                  inum: 'INV/2026-27/0100',
+                  idt: '10-07-2026',
+                  val: 1180,
+                  pos: '29',
+                  rchrg: 'N',
+                  inv_typ: 'R',
+                  itms: [{ num: 1, itm_det: { txval: 1000, rt: 18, iamt: 180, camt: 0, samt: 0, csamt: 0 } }],
+                },
+              ],
+            },
+          ],
+          b2cs: [{ pos: '27', txval: 10000, rt: 18, iamt: 0, camt: 900, samt: 900, csamt: 0, sply_ty: 'INTRA' }],
+          hsn: {
+            data: [
+              { num: 1, hsn_sc: '8471', uqc: 'NOS', qty: 2, txval: 11000, iamt: 180, camt: 900, samt: 900, csamt: 0 },
+            ],
+          },
+          doc_issue: { doc_det: [{ docs: [{ num: 1, from: '1', to: '2', tot: 2, dec: 'N' }] }] },
+        },
+      },
+      null,
+      2,
+    );
     $('recon-2b').value = JSON.stringify(sample2b, null, 2);
     $('recon-purchases').value = samplePurchases;
     $('exposure-asof').value = todayIso();
@@ -2442,6 +2520,7 @@
     $('data-import').addEventListener('click', () => { importSalesCsv(); });
     $('recon-run').addEventListener('click', () => { runReconciliation(); });
     $('extract-run').addEventListener('click', () => { runExtraction(); });
+    $('gstr1-import-run').addEventListener('click', () => { runGstr1Import(); });
     $('exposure-run').addEventListener('click', () => { runExposure(); });
     $('data-export-json').addEventListener('click', () => {
       download('gst-forge-workspace.json', {

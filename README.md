@@ -45,7 +45,8 @@ Mapped against the feature list on ClearTax's public GST product page.
 | HSN/SAC + rate lookup | ✅ | longest-prefix lookup; import current CBIC data |
 | Invoice tax computation | ✅ | intra/inter split, cess, discounts, tax-inclusive prices, s.170 round-off |
 | Place of supply | ⚠️ | common goods/services rules with the legal basis returned; not every notification |
-| GSTR-1 | ⚠️ | b2b, b2cl, b2cs, exp, cdnr, cdnur, nil, hsn, doc_issue |
+| GSTR-1 | ⚠️ | b2b, b2cl, b2cs, exp, cdnr, cdnur, nil, hsn, doc_issue; portal-shaped `idt` and grouped `b2cl` |
+| GSTR-1 JSON import | ✅ | read a downloaded portal/GSP file, section totals, HSN and amendment checks |
 | GSTR-3B | ✅ | 3.1(a)-(e), 4A/4B/4C, 5, plus set-off |
 | ITC set-off (Table 4) | ✅ | s.49 / rule 88A ordering, CGST↔SGST blocked |
 | E-invoice / IRN | ✅ | schema 1.1 payload builder + IRP client; local arithmetic, head-sum and place-of-supply checks |
@@ -370,6 +371,25 @@ decides. The same pass returns auditable `checks` — supplier GSTIN validity,
 invoice-number shape, matched rows whose total tax agrees but whose tax heads
 differ, blocked ITC, and each side's missing rows — with the count affected and
 the tax exposure.
+
+### GSTR-1 file import
+
+`POST /api/v1/gstr1/import` reads a GSTR-1 JSON that was already downloaded
+from the portal or supplied by a GSP. It does not log in, download or file.
+The portal envelope (`{ gstin, fp, version, hash, gstr1: {...} }`) and provider
+wrappers (`data`, `docdata`) are unwrapped, and `gstr1` may be a string.
+
+The response gives the period, the GSTIN, counts and money totals for b2b,
+b2cl, b2cs, exports, credit/debit notes, nil/exempt and HSN, plus a separate
+`amendments` block and document-issue counts. HSN is never added to turnover,
+and amendments never inflate the original period. Checks are advisory: HSN
+versus supply totals, negative amounts, and missing identity or sections.
+
+```bash
+curl -s localhost:8787/api/v1/gstr1/import \
+  -H 'content-type: application/json' \
+  -d '{"document":{"gstin":"27AAGCB7383J1Z8","fp":"072026","gstr1":{...}}}'
+```
 
 ### Invoice text extraction
 

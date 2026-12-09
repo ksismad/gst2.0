@@ -10,13 +10,14 @@ cd /workspaces/gst-forge
 npm test
 ```
 
-Expected: `164` tests pass, `0` fail, under about 3 seconds.
+Expected: `172` tests pass, `0` fail, under about 3 seconds.
 
 | File | Proves |
 | --- | --- |
 | `test/gstin.test.js` | checksum, state/PAN/TAN parsing, TDS/TCS, UIN and OIDAR layouts, normalisation, error codes |
 | `test/tax-engine.test.js` | intra/inter split, cess, discounts, tax-inclusive, round-off, place of supply, JSON-safe output |
-| `test/gstr1.test.js` | b2b/b2cl/b2cs/exp/nil/cdnr/hsn, duplicate detection, tax-split validation, HSN requirement |
+| `test/gstr1.test.js` | b2b/b2cl/b2cs/exp/nil/cdnr/hsn, portal-shaped dates and grouped b2cl, duplicate detection, tax-split validation, HSN requirement |
+| `test/gstr1-import.test.js` | downloaded GSTR-1 envelopes, section totals, amendments, HSN checks, strict validation |
 | `test/gstr3b.test.js` | 3.1 derivation, RCM, ITC reversal limits, s.49 set-off ordering |
 | `test/providers.test.js` | e-invoice/EWB payloads, arithmetic and tax-split checks, IRP generate/get/cancel, encrypted transport, EWB client |
 | `test/gstn.test.js` | GSP token session, return download/upload, close, invalid GSTIN |

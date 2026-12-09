@@ -58,7 +58,7 @@ test('large inter-state B2C invoices go to b2cl above ₹2.5 lakh', () => {
   const result = build([invoice]);
   assert.equal(result.valid, true, JSON.stringify(result.errors));
   assert.equal(result.document.b2cl.length, 1);
-  assert.equal(result.document.b2cl[0].val, 354000);
+  assert.equal(result.document.b2cl[0].inv[0].val, 354000);
   assert.equal(result.document.b2cs, undefined);
 });
 
