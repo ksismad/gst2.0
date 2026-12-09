@@ -10,7 +10,7 @@ cd /workspaces/gst-forge
 npm test
 ```
 
-Expected: `163` tests pass, `0` fail, under about 3 seconds.
+Expected: `164` tests pass, `0` fail, under about 3 seconds.
 
 | File | Proves |
 | --- | --- |

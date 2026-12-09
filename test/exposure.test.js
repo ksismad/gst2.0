@@ -87,16 +87,30 @@ test('an unfiled return keeps accruing and says so', () => {
   assert.ok(row.notes.some((note) => note.code === 'STILL_ACCRUING'));
 });
 
-test('a future due date has no exposure', () => {
+test('a future due date has no exposure even without a cash figure', () => {
   const row = estimateReturnExposure({
     kind: 'GSTR3B',
     dueDate: '2026-12-20',
-    cashPayable: 10000,
   }, { asOf: '2026-12-09' });
   assert.equal(row.status, 'not_due');
   assert.equal(row.lateFee, 0);
   assert.equal(row.interest, 0);
   assert.equal(row.total, 0);
+  assert.equal(row.complete, true);
+});
+
+test('a return filed on time needs no cash figure to show zero interest', () => {
+  const row = estimateReturnExposure({
+    kind: 'GSTR3B',
+    dueDate: '2026-11-20',
+    filedAt: '2026-11-18',
+    nilReturn: true,
+  }, { asOf: '2026-12-09' });
+  assert.equal(row.status, 'filed');
+  assert.equal(row.lateFee, 0);
+  assert.equal(row.interest, 0);
+  assert.equal(row.total, 0);
+  assert.equal(row.complete, true);
 });
 
 test('a return kind without a default policy stays null', () => {
@@ -134,8 +148,8 @@ test('the portfolio total separates known from incomplete rows', () => {
       { kind: 'GSTR1', dueDate: '2026-12-11' },
     ],
   });
-  assert.equal(result.totals.known, 1);
-  assert.equal(result.totals.incomplete, 2);
+  assert.equal(result.totals.known, 2);
+  assert.equal(result.totals.incomplete, 1);
   assert.equal(result.totals.lateFee, 570);
   assert.equal(result.totals.interest, 54.25);
   assert.equal(result.totals.total, 624.25);

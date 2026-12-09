@@ -137,7 +137,6 @@ export function estimateReturnExposure(entry = {}, options = {}) {
   };
   if (errors.length > 0) return result;
 
-  const filedOnTime = filedAt !== null && filedAt <= dueDate;
   const filedLate = filedAt !== null && filedAt > dueDate;
   result.status = filedAt === null
     ? asOf > dueDate
@@ -192,51 +191,45 @@ export function estimateReturnExposure(entry = {}, options = {}) {
 
   const cash = cashRupees(entry.cashPayable);
   result.cashPayable = cash === null ? null : round2(cash);
-  if (cash === null) {
+  const interestEnd = paidAt ?? filedAt ?? asOf;
+  const interestDays = Math.max(0, daysBetween(dueDate, interestEnd));
+  if (interestDays === 0) {
+    // Nothing has run past the due date, so no s.50 interest can have accrued
+    // and a cash figure is not needed to say so.
+    result.interest = 0;
+  } else if (cash === null) {
     notes.push({
       code: 'CASH_LIABILITY_MISSING',
       message: 'cashPayable is required for interest; pass the net cash liability after set-off',
     });
+  } else if (cash === 0) {
+    result.interest = 0;
   } else {
-    const interestEnd = paidAt ?? filedAt ?? asOf;
-    const interestDays = Math.max(0, daysBetween(dueDate, interestEnd));
     const rate = positive(options.policy?.interestRatePercent, DEFAULT_EXPOSURE_POLICY.interestRatePercent);
     const dayCount = Math.max(1, positive(options.policy?.dayCount, DEFAULT_EXPOSURE_POLICY.dayCount));
-    if (interestDays === 0 || cash === 0) {
-      result.interest = 0;
-    } else {
-      const rateMilli = BigInt(Math.round(rate * 1000));
-      const interestPaise = divRoundHalfUp(
-        toPaise(cash) * rateMilli * BigInt(interestDays),
-        100_000n * BigInt(dayCount),
-      );
-      result.interest = toRupees(interestPaise);
-      if (!paidAt && filedAt) {
-        notes.push({
-          code: 'PAYMENT_DATE_ASSUMED',
-          message: 'paidAt was not supplied; interest is calculated to the filing date',
-        });
-      }
-      if (!paidAt && !filedAt) {
-        notes.push({
-          code: 'STILL_ACCRUING',
-          message: 'return is still unfiled; interest is calculated to asOf and keeps accruing',
-        });
-      }
+    const rateMilli = BigInt(Math.round(rate * 1000));
+    const interestPaise = divRoundHalfUp(
+      toPaise(cash) * rateMilli * BigInt(interestDays),
+      100_000n * BigInt(dayCount),
+    );
+    result.interest = toRupees(interestPaise);
+    if (!paidAt && filedAt) {
+      notes.push({
+        code: 'PAYMENT_DATE_ASSUMED',
+        message: 'paidAt was not supplied; interest is calculated to the filing date',
+      });
+    }
+    if (!paidAt && !filedAt) {
+      notes.push({
+        code: 'STILL_ACCRUING',
+        message: 'return is still unfiled; interest is calculated to asOf and keeps accruing',
+      });
     }
   }
 
-  if (filedOnTime && result.interest === 0) {
-    result.complete = true;
-  }
   const known = [result.lateFee, result.interest].filter((value) => value !== null);
   result.complete = known.length === 2;
   result.total = result.complete ? round2(known[0] + known[1]) : null;
-
-  if (result.status === 'not_due' && result.lateFee === 0 && result.interest === 0) {
-    result.complete = true;
-    result.total = 0;
-  }
 
   return result;
 }
